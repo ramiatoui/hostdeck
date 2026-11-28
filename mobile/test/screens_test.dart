@@ -17,6 +17,8 @@ import 'package:hostdeck/ui/run_tab.dart';
 import 'package:hostdeck/ui/scope.dart';
 import 'package:hostdeck/ui/server_form.dart';
 import 'package:hostdeck/ui/target_screen.dart';
+import 'package:hostdeck/ui/terminal_tab.dart';
+import 'package:xterm/xterm.dart';
 import 'package:hostdeck/ui/theme.dart';
 
 Future<void> _loadFonts() async {
@@ -166,6 +168,39 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 100));
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/results.png'));
+  });
+
+  testWidgets('terminal', (tester) async {
+    await phone(tester);
+    final terminal = Terminal(maxLines: 1000);
+    terminal.write('Welcome to Ubuntu 24.04 LTS\r\n\r\n');
+    terminal.write('\x1b[1;32mubuntu@web-1\x1b[0m:\x1b[1;34m~\x1b[0m\$ docker ps\r\n');
+    terminal.write('CONTAINER ID   IMAGE          STATUS         PORTS\r\n');
+    terminal.write('3f2a9c1e4b7d   nginx:1.27     Up 3 days      0.0.0.0:80->80/tcp\r\n');
+    terminal.write('9b1c2d3e4f5a   postgres:16    Up 3 days      5432/tcp\r\n');
+    terminal.write('\x1b[1;32mubuntu@web-1\x1b[0m:\x1b[1;34m~\x1b[0m\$ ');
+    await tester.pumpWidget(_app(
+      await _store(),
+      home: Scaffold(
+        appBar: AppBar(title: const Text('web-1')),
+        body: Container(
+          color: terminalTheme.background,
+          child: Column(children: [
+            Expanded(
+              child: TerminalView(
+                terminal,
+                theme: terminalTheme,
+                padding: const EdgeInsets.all(6),
+                textStyle: const TerminalStyle(fontFamily: 'IBMPlexMono', fontSize: 13),
+              ),
+            ),
+            TerminalKeyBar(ctrl: true, alt: false, onCtrl: () {}, onAlt: () {}, onKey: (_) {}, onText: (_) {}, onPaste: () {}, onKeyboard: () {}),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 100));
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/terminal.png'));
   });
 
   testWidgets('pairing link errors are shown', (tester) async {

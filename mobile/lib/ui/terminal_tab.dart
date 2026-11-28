@@ -178,7 +178,7 @@ class _TerminalTabState extends State<TerminalTab> with AutomaticKeepAliveClient
             if (_state != _TermState.open) Positioned.fill(child: _overlay(context)),
           ]),
         ),
-        _KeyBar(
+        TerminalKeyBar(
           ctrl: _ctrl,
           alt: _alt,
           onCtrl: () => setState(() => _ctrl = !_ctrl),
@@ -229,8 +229,8 @@ class _TerminalTabState extends State<TerminalTab> with AutomaticKeepAliveClient
 }
 
 /// Keys a phone keyboard does not have.
-class _KeyBar extends StatelessWidget {
-  const _KeyBar({
+class TerminalKeyBar extends StatelessWidget {
+  const TerminalKeyBar({super.key, 
     required this.ctrl,
     required this.alt,
     required this.onCtrl,

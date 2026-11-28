@@ -54,8 +54,53 @@ jobs:
             release/*.dmg
             release/*.zip
 
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Add the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets to sign the Android app (see mobile/README.md)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "HOSTDECK_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Build APKs
+        working-directory: mobile
+        env:
+          HOSTDECK_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          HOSTDECK_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          HOSTDECK_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter pub get
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+          version=$(node -p "require('../package.json').version")
+          mkdir -p ../release
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../release/Hostdeck-$version-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../release/Hostdeck-$version-android-arm.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-android
+          if-no-files-found: error
+          path: release/*.apk
+
   publish:
-    needs: build
+    needs: [build, android]
+    # The desktop installers are published even if the Android build fails
+    # (for example before the signing secrets are added).
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

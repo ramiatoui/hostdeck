@@ -80,7 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -108,12 +108,15 @@ jobs:
           HOSTDECK_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter pub get
-          flutter build apk --release
+          # One APK per processor type keeps the download small: arm64 for
+          # almost every phone from the last ten years, arm for older ones.
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
           version=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
           mkdir -p ../release
-          cp build/app/outputs/flutter-apk/app-release.apk "../release/Hostdeck-$version-android.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../release/Hostdeck-$version-android-arm64.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../release/Hostdeck-$version-android-arm.apk"
           ls -la ../release
-          unzip -l "../release/Hostdeck-$version-android.apk" | tail -1
+          unzip -lv "../release/Hostdeck-$version-android-arm64.apk" | sort -k1 -n -r | head -12
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
