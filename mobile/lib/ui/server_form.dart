@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -88,11 +88,14 @@ class _ServerFormState extends State<ServerForm> {
   }
 
   Future<void> _loadKeyFile() async {
-    final r = await FilePicker.pickFiles(dialogTitle: 'Private key file');
-    final path = r?.files.single.path;
-    if (path == null) return;
+    final picked = await FilePicker.pickFile(dialogTitle: 'Private key file');
+    if (picked == null) return;
     try {
-      final text = await File(path).readAsString();
+      if (await picked.length() > 64 * 1024) {
+        if (mounted) showMessage(context, 'That file is too big to be a private key.', error: true);
+        return;
+      }
+      final text = utf8.decode(await picked.readAsBytes(), allowMalformed: true);
       if (!text.contains('PRIVATE KEY')) {
         if (mounted) showMessage(context, 'That file is not a private key. Pick the file without .pub (for example id_ed25519).', error: true);
         return;

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:file_picker/file_picker.dart';
@@ -160,16 +159,13 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
   }
 
   Future<void> _upload() async {
-    final picked = await FilePicker.pickFiles(allowMultiple: true, dialogTitle: 'Upload to $_dir');
-    if (picked == null || _dir == null) return;
+    final picked = await FilePicker.pickFiles(dialogTitle: 'Upload to $_dir');
+    if (picked.isEmpty || _dir == null) return;
     final dir = _dir!;
     try {
       final sftp = await _sftp();
-      for (final pf in picked.files) {
-        final path = pf.path;
-        if (path == null) continue;
-        final local = File(path);
-        final total = await local.length();
+      for (final pf in picked) {
+        final total = await pf.length();
         setState(() {
           _busy = 'Uploading ${pf.name}';
           _progress = 0;
@@ -179,14 +175,14 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
           mode: SftpFileOpenMode.create | SftpFileOpenMode.truncate | SftpFileOpenMode.write,
         );
         await remote.write(
-          local.openRead().map((chunk) => chunk is Uint8List ? chunk : Uint8List.fromList(chunk)),
+          pf.readAsByteStream(),
           onProgress: (n) {
             if (mounted && total > 0) setState(() => _progress = n / total);
           },
         ).done;
         await remote.close();
       }
-      if (mounted) showMessage(context, picked.files.length == 1 ? 'Uploaded ${picked.files.first.name}.' : 'Uploaded ${picked.files.length} files.');
+      if (mounted) showMessage(context, picked.length == 1 ? 'Uploaded ${picked.first.name}.' : 'Uploaded ${picked.length} files.');
     } catch (e) {
       if (mounted) showMessage(context, 'Upload failed: ${describeError(e)}', error: true);
     } finally {
