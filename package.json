@@ -30,9 +30,12 @@
     "dist": "npm run build:renderer && electron-builder",
     "dist:linux": "npm run build:renderer && electron-builder --linux",
     "dist:win": "npm run build:renderer && electron-builder --win",
-    "dist:mac": "npm run build:renderer && electron-builder --mac"
+    "dist:mac": "npm run build:renderer && electron-builder --mac",
+    "postinstall": "node scripts/fix-node-pty.js"
   },
   "dependencies": {
+    "node-pty": "^1.1.0",
+    "qrcode": "^1.5.4",
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
@@ -76,7 +79,13 @@
       "!**/node_modules/nan/**",
       "!**/node_modules/ssh2/lib/protocol/crypto/build/**",
       "!**/node_modules/ssh2/lib/protocol/crypto/src/**",
-      "!**/node_modules/ssh2/lib/protocol/crypto/binding.gyp"
+      "!**/node_modules/ssh2/lib/protocol/crypto/binding.gyp",
+      "!**/node_modules/node-pty/{src,deps,third_party,scripts,typings}/**",
+      "!**/node_modules/node-pty/**/*.pdb",
+      "!**/node_modules/node-pty/binding.gyp",
+      "!**/node_modules/node-pty/lib/**/*.test.js",
+      "!**/node_modules/node-pty/build/{Makefile,config.gypi,*.mk,node_gyp_bins}",
+      "!**/node_modules/node-pty/build/{Release,Debug}/{obj.target,.deps,obj}/**"
     ],
     "linux": {
       "target": [
@@ -148,7 +157,10 @@
     "npmRebuild": false,
     "portable": {
       "artifactName": "${productName}-${version}-win-portable.${ext}"
-    }
+    },
+    "asarUnpack": [
+      "**/node_modules/node-pty/**"
+    ]
   },
   "desktopName": "hostdeck.desktop"
 }

@@ -345,6 +345,7 @@ async function start() {
 
 async function init() {
   state.started = true;
+  updatePhoneButton();
   const [info, settings, snippets, connected] = await Promise.all([
     api.call('app:info'), api.call('settings:get'), api.call('snippets:list'), api.call('ssh:connected'),
   ]);
@@ -2203,6 +2204,9 @@ async function openSettings() {
       h('label', { class: 'check', style: { marginBottom: '10px' } }, keep, 'Keep connections open after running a command'),
       h('label', { class: 'check', style: { marginBottom: '14px' } }, risky, 'Ask before running commands that look destructive (rm -rf /, reboot, mkfs…)'),
       h('label', { class: 'field' }, h('span', null, 'SSH agent path'), agent, h('small', null, 'Leave empty to use the default agent.')),
+      h('div', { class: 'section-title' }, 'Phone access'),
+      h('p', { class: 'muted', style: { margin: '0 0 10px', fontSize: '13px' } }, 'Run commands, use a terminal and manage files on this computer from the Hostdeck Android app.'),
+      h('button', { class: 'btn small', style: { marginBottom: '8px' }, onclick: () => { m.close(); openPhoneAccess(); } }, icon(PHONE_ICON), 'Phone access…'),
       h('div', { class: 'section-title' }, 'App lock'),
       lockBox,
       h('div', { class: 'section-title' }, 'Saved browser passwords'),
@@ -2285,12 +2289,237 @@ function pinDialog(mode) {
 }
 
 // ---------------------------------------------------------------------------
+// Phone access: let paired phones (the Hostdeck Android app) run commands,
+// open a terminal and manage files on this computer.
+
+const PHONE_ICON = '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/>';
+
+function agoText(ms) {
+  if (!ms) return 'never';
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+const phone = { modal: null, redraw: null };
+
+async function openPhoneAccess() {
+  if (phone.modal) return;
+  const body = h('div', { class: 'phone-access' });
+  let st = await api.call('agent:status');
+  let pairing = null; // { svg, expiresAt, fingerprint, addresses, port }
+  let pairTimer = null;
+  let busy = false;
+
+  const set = async (patch) => {
+    if (busy) return;
+    busy = true;
+    try {
+      st = await api.call('agent:update', patch);
+    } catch (e) {
+      showError(e, 'Could not change phone access');
+    } finally {
+      busy = false;
+      draw();
+    }
+  };
+
+  const startPairing = async () => {
+    try {
+      pairing = await api.call('agent:pair');
+      clearInterval(pairTimer);
+      pairTimer = setInterval(() => {
+        if (!pairing) return clearInterval(pairTimer);
+        const left = pairing.expiresAt - Date.now();
+        const el = body.querySelector('.pair-left');
+        if (left <= 0) {
+          pairing = null;
+          clearInterval(pairTimer);
+          draw();
+        } else if (el) {
+          el.textContent = `The code expires in ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}.`;
+        }
+        return null;
+      }, 1000);
+      draw();
+    } catch (e) {
+      showError(e, 'Could not start pairing');
+    }
+  };
+
+  const stopPairing = async () => {
+    pairing = null;
+    clearInterval(pairTimer);
+    st = await api.call('agent:cancelPair');
+    draw();
+  };
+
+  const devicesBox = () => {
+    const box = h('div', { class: 'list-box' });
+    if (!st.devices.length) box.append(h('div', { class: 'item muted' }, 'No phones yet. Pair one to get started.'));
+    for (const d of st.devices) {
+      const seen = d.online ? 'Connected now' : `Last used ${agoText(d.lastSeenAt)}${d.lastAddress ? ` from ${d.lastAddress === 'tunnel' ? 'the tunnel' : d.lastAddress}` : ''}`;
+      box.append(h('div', { class: 'item' },
+        h('span', { class: `phone-dot${d.online ? ' on' : ''}`, 'aria-hidden': 'true' }),
+        h('span', { class: 'grow' }, h('strong', null, d.name), h('br'), h('span', { class: 'muted', style: { fontSize: '12px' } }, seen)),
+        h('button', { class: 'btn small danger', onclick: async () => {
+          const ok = await confirmDialog({ title: `Remove “${d.name}”?`, desc: 'It can no longer use this computer. To use it again, pair it again.', confirm: 'Remove phone', danger: true });
+          if (!ok) return;
+          st = await api.call('agent:remove', d.id);
+          draw();
+        } }, 'Remove')));
+    }
+    return box;
+  };
+
+  const relayBox = () => {
+    const candidates = state.servers.filter((s) => !s.jumpId);
+    const select = h('select', { id: 'relay-server', onchange: async () => {
+      busy = true;
+      draw();
+      try {
+        st = await api.call('agent:relay', select.value || null);
+      } catch (e) {
+        st = await api.call('agent:status');
+        showError(e, 'Could not open the tunnel');
+      } finally {
+        busy = false;
+        draw();
+      }
+    } },
+    h('option', { value: '' }, 'Off: only on the same network'),
+    candidates.map((s) => h('option', { value: s.id, selected: st.relay && st.relay.serverId === s.id }, `${s.name}  (${s.username}@${s.host})`)));
+    select.disabled = busy;
+    let line = null;
+    if (st.relay) {
+      const r = st.relay;
+      const name = (state.servers.find((s) => s.id === r.serverId) || {}).name || 'the server';
+      if (busy || r.state === 'connecting') line = h('p', { class: 'relay-state' }, `Connecting to ${name}…`);
+      else if (r.state === 'online') line = h('p', { class: 'relay-state ok' }, `Ready: your phone can reach this computer through ${name} (tunnel port ${r.port} on the server).`);
+      else if (r.state === 'error') line = h('p', { class: 'relay-state bad' }, r.message || 'Not connected.');
+    }
+    return h('div', null,
+      h('label', { class: 'field' }, h('span', null, 'Reach from anywhere through'), select,
+        h('small', null, 'Hostdeck keeps a connection to this server open, and your phone connects through it. Your phone’s key is added to ~/.ssh/authorized_keys there, limited to this tunnel: it cannot open a shell on the server. Nothing is installed.')),
+      line);
+  };
+
+  const pairPanel = () => h('div', { class: 'pair-panel' },
+    h('div', { class: 'pair-qr', html: pairing.svg, role: 'img', 'aria-label': 'Pairing QR code' }),
+    h('div', { class: 'pair-text' },
+      h('h3', null, 'Scan with your phone'),
+      h('ol', null,
+        h('li', null, 'Open Hostdeck on your phone and tap ', h('strong', null, '+'), ', then ', h('strong', null, 'Pair with a computer'), '.'),
+        h('li', null, 'Scan this code. Your phone needs to be on the same network as this computer for pairing.'),
+        h('li', null, 'Allow the phone when this computer asks.')),
+      h('p', { class: 'muted', style: { fontSize: '12px' } }, 'This computer’s key, shown on the phone too: ', h('span', { class: 'mono' }, pairing.fingerprint)),
+      pairing.addresses.length ? null : h('p', { class: 'relay-state bad' }, 'This computer has no network address right now. Connect it to Wi-Fi or Ethernet.'),
+      h('p', { class: 'pair-left muted', style: { fontSize: '12px' } }, ''),
+      h('button', { class: 'btn small', onclick: stopPairing }, 'Cancel pairing')));
+
+  function draw() {
+    body.textContent = '';
+    const enabled = h('input', { type: 'checkbox', id: 'agent-enabled', checked: st.enabled, disabled: busy, onchange: () => set({ enabled: enabled.checked }) });
+    body.append(
+      h('label', { class: 'check big' }, enabled, 'Let my phones use this computer'),
+      h('p', { class: 'muted', style: { margin: '4px 0 16px', fontSize: '13px' } },
+        'A paired phone can run commands, open a terminal and manage files here, with your user account’s rights. Only phones you pair and approve on this computer get in.'));
+    if (!st.enabled) {
+      body.append(h('p', { class: 'muted', style: { fontSize: '13px' } }, 'Get the Android app from the Hostdeck download page, then turn this on and pair your phone.'));
+      return;
+    }
+    if (st.listenError) body.append(h('p', { class: 'relay-state bad' }, st.listenError));
+    if (!st.terminal) body.append(h('p', { class: 'relay-state bad' }, 'Terminals from the phone work in a basic mode on this computer (no full-screen programs).'));
+
+    body.append(h('div', { class: 'section-title' }, 'Phones'));
+    if (pairing) body.append(pairPanel());
+    else {
+      body.append(devicesBox(), h('div', { class: 'inline', style: { margin: '10px 0 4px' } },
+        h('button', { class: 'btn small primary', onclick: startPairing }, icon(PHONE_ICON), 'Pair a phone…')));
+    }
+
+    body.append(h('div', { class: 'section-title' }, 'From anywhere'), relayBox());
+
+    const lan = h('input', { type: 'checkbox', checked: st.lan, disabled: busy, onchange: () => set({ lan: lan.checked }) });
+    const port = h('input', { type: 'number', min: '1024', max: '65535', value: String(st.port), class: 'mono-input', style: { width: '110px' } });
+    port.addEventListener('change', () => set({ port: Number(port.value) }));
+    body.append(h('div', { class: 'section-title' }, 'On this network'),
+      h('label', { class: 'check', style: { marginBottom: '8px' } }, lan, 'Allow phones on the same network to connect directly'),
+      h('p', { class: 'muted', style: { margin: '0 0 10px 22px', fontSize: '12px' } },
+        st.addresses.length ? `This computer: ${st.addresses.join(', ')}` : 'No network address right now.',
+        ' · port ', port));
+
+    const tray = h('input', { type: 'checkbox', checked: st.keepInTray, onchange: () => set({ keepInTray: tray.checked }) });
+    const login = h('input', { type: 'checkbox', checked: st.openAtLogin, onchange: () => set({ openAtLogin: login.checked }) });
+    body.append(h('div', { class: 'section-title' }, 'Keep it available'),
+      h('label', { class: 'check', style: { marginBottom: '8px' } }, tray, 'Keep running in the tray when the window is closed'),
+      h('label', { class: 'check', style: { marginBottom: '8px' } }, login, 'Open Hostdeck in the background when I sign in to this computer'),
+      h('p', { class: 'muted', style: { margin: '0 0 6px', fontSize: '12px' } }, 'Your phone can only reach this computer while it is on and awake.'));
+
+    if (st.platform === 'win32') {
+      const sh = h('select', { onchange: () => set({ windowsShell: sh.value }) },
+        h('option', { value: 'powershell', selected: st.windowsShell !== 'cmd' }, 'PowerShell'),
+        h('option', { value: 'cmd', selected: st.windowsShell === 'cmd' }, 'Command Prompt (cmd)'));
+      body.append(h('label', { class: 'field' }, h('span', null, 'Shell for commands from the phone'), sh));
+    }
+  }
+
+  draw();
+  phone.redraw = async () => {
+    if (busy) return;
+    st = await api.call('agent:status');
+    if (pairing && !st.pairing) {
+      pairing = null;
+      clearInterval(pairTimer);
+    }
+    draw();
+  };
+  const done = () => {
+    clearInterval(pairTimer);
+    if (pairing) api.call('agent:cancelPair');
+    phone.modal = null;
+    phone.redraw = null;
+  };
+  phone.modal = openModal({
+    title: 'Phone access',
+    wide: true,
+    body,
+    onCancel: done,
+    foot: [h('button', { class: 'btn primary', onclick: () => { phone.modal.close(); done(); } }, 'Done')],
+  });
+}
+
+api.on('agent:status', () => {
+  if (phone.redraw) phone.redraw();
+  updatePhoneButton();
+});
+api.on('agent:device', (e) => {
+  if (e.event === 'connected') toast(`${e.name} is connected to this computer.`);
+  else if (e.event === 'paired') toast(`${e.name} is paired. It can now use this computer.`);
+});
+
+async function updatePhoneButton() {
+  const btn = document.getElementById('open-phone');
+  if (!btn || state.locked) return;
+  try {
+    const st = await api.call('agent:status');
+    const online = st.devices.filter((d) => d.online).length;
+    btn.classList.toggle('on', st.enabled);
+    btn.title = !st.enabled ? 'Phone access (off)' : online ? `Phone access: ${online} connected` : 'Phone access (on)';
+  } catch (_) { /* locked or starting */ }
+}
+
+
+// ---------------------------------------------------------------------------
 // global wiring
 
 document.getElementById('add-server').addEventListener('click', () => editServer());
 document.getElementById('open-import').addEventListener('click', importSshConfig);
 document.getElementById('open-settings').addEventListener('click', openSettings);
 document.getElementById('lock-app').addEventListener('click', lockFromUi);
+document.getElementById('open-phone').addEventListener('click', () => openPhoneAccess());
 document.getElementById('search').addEventListener('input', (e) => { state.query = e.target.value; renderDeck(); });
 
 

@@ -524,3 +524,22 @@ body.locked .browser-layer { visibility: hidden; }
 .save-bar > svg { width: 18px; height: 18px; flex: none; color: var(--warn-text); }
 .save-bar .grow { flex: 1; min-width: 200px; }
 .save-bar b { font-weight: 600; }
+
+/* Phone access */
+#open-phone.on { color: var(--live); }
+.phone-access .check.big { font-size: 14.5px; font-weight: 600; }
+.phone-access .check.big input { width: 17px; height: 17px; }
+.phone-access .btn svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.phone-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.phone-dot.on { background: var(--live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 22%, transparent); }
+.relay-state { margin: -4px 0 12px; font-size: 12.5px; color: var(--muted); }
+.relay-state.ok { color: var(--live); }
+.relay-state.bad { color: var(--danger); }
+.pair-panel { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; align-items: start; padding: 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--sunken); }
+.pair-qr { background: #fff; border-radius: var(--r-md); padding: 8px; line-height: 0; }
+.pair-qr svg { width: 100%; height: auto; display: block; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; }
+.pair-qr svg path:first-child { stroke: none; }
+.pair-text h3 { margin: 0 0 8px; font-size: 15px; }
+.pair-text ol { margin: 0 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.55; }
+.pair-text .mono { word-break: break-all; }
+@media (max-width: 700px) { .pair-panel { grid-template-columns: 1fr; } .pair-qr { max-width: 220px; } }

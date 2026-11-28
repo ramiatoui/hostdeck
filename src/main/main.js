@@ -3,10 +3,13 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell, Menu, nativeTheme, session, webContents, powerMonitor } = require('electron');
+const os = require('os');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell, Menu, nativeTheme, session, webContents, powerMonitor, Tray, nativeImage, Notification } = require('electron');
+const QRCode = require('qrcode');
 const { Store } = require('./store');
 const { AppLock } = require('./lock');
 const { SshManager } = require('./ssh');
+const { PhoneAgent } = require('./agent');
 const { readDefaultSshConfig } = require('./sshconfig');
 
 const DOCS_URL = 'https://ramiatoui.com/hostdeck/docs/';
@@ -17,6 +20,12 @@ let win = null;
 let store = null;
 let ssh = null;
 let appLock = null;
+let agent = null;
+let tray = null;
+let quitting = false;
+let trayHintShown = false;
+const startHidden = process.argv.includes('--hidden')
+  || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
 const pendingPrompts = new Map();
 
 if (!app.requestSingleInstanceLock()) {
@@ -196,7 +205,10 @@ function createWindow() {
       webviewTag: true, // the Browser tab; locked down in will-attach-webview
     },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!(startHidden && keepRunningInBackground() && !win.hiddenStartUsed)) win.show();
+    win.hiddenStartUsed = true;
+  });
   win.webContents.on('did-finish-load', () => {
     const z = Number(store.getSettings().uiZoom) || 1;
     if (z !== 1) win.webContents.setZoomFactor(z);
@@ -222,10 +234,121 @@ function createWindow() {
     if (choice === 0) event.preventDefault();
   });
   win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
+  win.on('close', (event) => {
+    // With phone access on, closing the window keeps Hostdeck running in the
+    // tray so the phone can still reach this computer.
+    if (quitting || !keepRunningInBackground()) return;
+    event.preventDefault();
+    win.hide();
+    if (!trayHintShown && Notification.isSupported()) {
+      trayHintShown = true;
+      new Notification({ title: 'Hostdeck is still running', body: 'Your phone can keep using this computer. Quit from the Hostdeck icon in the tray.' }).show();
+    }
+  });
   win.on('closed', () => {
     resolveAllPrompts();
     win = null;
   });
+}
+
+// ---- phone access: approvals, tray, open at login --------------------------
+
+function showWindow() {
+  if (!win) createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function keepRunningInBackground() {
+  return Boolean(agent && agent.cfg.enabled && store.getSettings().keepInTray !== false);
+}
+
+async function approve(kind, info) {
+  showWindow();
+  let user = '';
+  try { user = os.userInfo().username; } catch (_) { /* ignore */ }
+  const opts = kind === 'pair'
+    ? {
+      type: 'question',
+      buttons: ['Allow', "Don't allow"],
+      defaultId: 1,
+      cancelId: 1,
+      message: `Allow “${info.name}” to use this computer?`,
+      detail: `It will be able to run commands, open a terminal and read and change your files as ${user || 'you'}, from anywhere it can reach this computer. Only allow a phone you just paired yourself.\n\nFrom: ${info.address}\nPhone key: ${info.fingerprint}`,
+    }
+    : {
+      type: 'question',
+      buttons: ['Copy servers', "Don't allow"],
+      defaultId: 1,
+      cancelId: 1,
+      message: `Copy your ${info.count} server${info.count === 1 ? '' : 's'} to “${info.name}”?`,
+      detail: 'This includes saved passwords, private keys and passphrases, so the phone can connect on its own. They travel over the encrypted, paired connection and are kept in the phone’s secure storage.',
+    };
+  const { response } = await dialog.showMessageBox(win, opts);
+  return response === 0;
+}
+
+function trayIcon() {
+  const img = nativeImage.createFromPath(path.join(ROOT, 'build', 'icon.png'));
+  return img.isEmpty() ? img : img.resize({ width: process.platform === 'darwin' ? 18 : 22, height: process.platform === 'darwin' ? 18 : 22 });
+}
+
+function updateTray() {
+  const want = Boolean(agent && agent.cfg.enabled);
+  if (!want) {
+    if (tray) tray.destroy();
+    tray = null;
+    return;
+  }
+  if (!tray) {
+    tray = new Tray(trayIcon());
+    tray.setToolTip('Hostdeck');
+    tray.on('click', () => showWindow());
+  }
+  const st = agent.status();
+  const online = st.devices.filter((d) => d.online).map((d) => d.name);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Hostdeck', click: () => showWindow() },
+    { type: 'separator' },
+    { label: online.length ? `Connected: ${online.join(', ')}` : 'Phone access is on', enabled: false },
+    { label: 'Turn off phone access', click: () => agent.update({ enabled: false }).catch(() => null) },
+    { type: 'separator' },
+    { label: 'Quit Hostdeck', click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+
+function linuxAutostartFile() {
+  return path.join(app.getPath('home'), '.config', 'autostart', 'hostdeck.desktop');
+}
+
+function openAtLogin() {
+  if (process.platform === 'linux') return fs.existsSync(linuxAutostartFile());
+  return app.getLoginItemSettings().openAtLogin;
+}
+
+function setOpenAtLogin(on) {
+  if (process.platform === 'linux') {
+    const file = linuxAutostartFile();
+    if (!on) {
+      try { fs.unlinkSync(file); } catch (_) { /* already off */ }
+      return;
+    }
+    const exe = process.env.APPIMAGE || process.execPath;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, [
+      '[Desktop Entry]',
+      'Type=Application',
+      'Name=Hostdeck',
+      `Exec="${exe}" --hidden`,
+      'Icon=hostdeck',
+      'X-GNOME-Autostart-enabled=true',
+      'Comment=Keeps phone access to this computer available',
+      '',
+    ].join('\n'));
+    return;
+  }
+  app.setLoginItemSettings({ openAtLogin: Boolean(on), args: ['--hidden'] });
 }
 
 function buildMenu() {
@@ -421,9 +544,31 @@ function registerIpc() {
     ssh.disconnectAll();
     for (const s of store.listServers()) await clearBrowserData(s.id);
     appLock.reset();
+    agent.forgetDevices();
     send('lock', { locked: false });
     return appLock.status();
   });
+
+  // Phone access
+  const agentStatus = () => ({ ...agent.status(), keepInTray: store.getSettings().keepInTray !== false, openAtLogin: openAtLogin() });
+  handle('agent:status', () => agentStatus());
+  handle('agent:update', async (patch = {}) => {
+    if (patch.keepInTray !== undefined) store.updateSettings({ keepInTray: Boolean(patch.keepInTray) });
+    if (patch.openAtLogin !== undefined) setOpenAtLogin(Boolean(patch.openAtLogin));
+    const agentPatch = pick(patch, ['enabled', 'lan', 'port', 'windowsShell']);
+    if (Object.keys(agentPatch).length) await agent.update(agentPatch);
+    updateTray();
+    return agentStatus();
+  });
+  handle('agent:relay', async (serverId) => { await agent.setRelay(serverId || null); return agentStatus(); });
+  handle('agent:pair', async () => {
+    const res = await agent.startPairing();
+    const svg = await QRCode.toString(res.link, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return { link: res.link, expiresAt: res.expiresAt, svg, fingerprint: res.payload.k, addresses: res.payload.a, port: res.payload.p };
+  });
+  handle('agent:cancelPair', () => { agent.cancelPairing(); return agentStatus(); });
+  handle('agent:remove', async (id) => { await agent.removeDevice(id); return agentStatus(); });
+  handle('agent:fingerprint', () => agent.hostKeyFingerprint());
 
   // Saved logins for the Browser tab
   handle('logins:list', (serverId, origin) => store.listLogins(serverId, origin));
@@ -576,10 +721,8 @@ app.on('login', (event, contents, details, authInfo, callback) => {
 });
 
 app.on('second-instance', () => {
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  }
+  // Opening Hostdeck again while it runs in the tray shows the window.
+  if (app.isReady() && store) showWindow();
 });
 
 app.whenReady().then(async () => {
@@ -587,18 +730,29 @@ app.whenReady().then(async () => {
   ssh = new SshManager({ store, prompt });
   appLock = new AppLock(store);
   startAutoLock();
+  agent = new PhoneAgent({ store, ssh, approve, isLocked: () => appLock.locked, appVersion: app.getVersion() });
+  agent.on('status', () => { send('agent:status', null); updateTray(); });
+  agent.on('device', (e) => {
+    send('agent:device', e);
+    if (e.event === 'connected' && (!win || !win.isVisible()) && Notification.isSupported()) {
+      new Notification({ title: `${e.name} connected`, body: 'Your phone is using this computer through Hostdeck.' }).show();
+    }
+  });
   registerIpc();
   buildMenu();
   createWindow();
+  agent.start().then(() => updateTray()).catch((err) => console.error('Phone access failed to start:', err.message));
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
 app.on('before-quit', () => {
+  quitting = true;
+  if (agent) agent.stop().catch(() => null);
   if (ssh) ssh.disconnectAll();
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin' && !keepRunningInBackground()) app.quit();
 });

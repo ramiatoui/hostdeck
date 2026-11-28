@@ -31,7 +31,9 @@ function emptyData() {
       uiZoom: 1,
       autoLockMinutes: 15,
       lockOnSleep: true,
+      keepInTray: true,
     },
+    agent: null, // phone access; see agent/index.js
   };
 }
 

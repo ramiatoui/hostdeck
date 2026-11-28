@@ -47,11 +47,27 @@ function startServer({ root, user, hostKey, port = 0 }) {
   const clients = new Set();
   const server = new Server({ hostKeys: [key] }, (client) => {
     clients.add(client);
+    client.setNoDelay(true);
     client.on('close', () => clients.delete(client));
     client.on('authentication', (ctx) => {
       if (ctx.username !== user.username) return ctx.reject();
       if (ctx.method === 'password' && user.password && !user.otp) {
         return ctx.password === user.password ? ctx.accept() : ctx.reject();
+      }
+      if (ctx.method === 'publickey' && user.authorizedKeys) {
+        // Keys from ~/.ssh/authorized_keys, with their options (enough of
+        // OpenSSH's behaviour to test phone access through a relay).
+        const blob = ctx.key.data.toString('base64');
+        let lines = [];
+        try { lines = fs.readFileSync(path.join(root, 'home', '.ssh', 'authorized_keys'), 'utf8').split('\n'); } catch (_) { /* none */ }
+        const line = lines.find((l) => l.includes(` ${blob}`));
+        if (line) {
+          if (ctx.signature && utils.parseKey(`${ctx.key.algo} ${blob}`).verify(ctx.blob, ctx.signature, ctx.hashAlgo) !== true) return ctx.reject();
+          const opts = line.slice(0, line.indexOf(` ${ctx.key.algo} `));
+          client._restricted = /(^|,)restrict(,|$)/.test(opts);
+          client._permitopen = [...opts.matchAll(/permitopen="([^"]+)"/g)].map((m) => m[1]);
+          return ctx.accept();
+        }
       }
       if (ctx.method === 'publickey' && allowedKey) {
         if (ctx.key.algo !== allowedKey.type || !ctx.key.data.equals(allowedKey.getPublicSSH())) return ctx.reject();
@@ -74,15 +90,41 @@ function startServer({ root, user, hostKey, port = 0 }) {
 
     client.on('ready', () => {
       client.on('tcpip', (accept, reject, info) => {
+        if (client._permitopen && client._permitopen.length && !client._permitopen.includes(`${info.destIP}:${info.destPort}`)) return reject();
         const sock = net.connect(info.destPort, info.destIP);
         sock.once('connect', () => {
           const stream = accept();
           stream.pipe(sock).pipe(stream);
+          stream.on('close', () => sock.destroy());
+          sock.on('close', () => stream.destroy());
         });
         sock.once('error', () => reject());
       });
 
-      client.on('session', (acceptSession) => {
+      // Remote forwarding (ssh -R / forwardIn).
+      const forwards = [];
+      client.on('close', () => { for (const f of forwards) f.close(); });
+      client.on('request', (accept, reject, name, info) => {
+        if (name !== 'tcpip-forward' || client._restricted) return reject && reject();
+        const srv = net.createServer((sock) => {
+          client.forwardOut(info.bindAddr, srv.address().port, sock.remoteAddress, sock.remotePort, (err, ch) => {
+            if (err) return sock.destroy();
+            sock.pipe(ch).pipe(sock);
+            ch.on('close', () => sock.destroy());
+            sock.on('close', () => ch.destroy());
+            return null;
+          });
+        });
+        srv.once('error', () => reject && reject());
+        srv.listen(info.bindPort, info.bindAddr, () => {
+          forwards.push(srv);
+          if (accept) accept(srv.address().port);
+        });
+        return null;
+      });
+
+      client.on('session', (acceptSession, rejectSession) => {
+        if (client._restricted) return rejectSession();
         const session = acceptSession();
         session.on('pty', (accept) => accept && accept());
         session.on('window-change', (accept) => accept && accept());

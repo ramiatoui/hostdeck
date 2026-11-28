@@ -18,7 +18,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          # node-pty is compiled for the machine that builds it, so each
+          # Linux architecture is built on its own runner.
+          - os: ubuntu-latest
+            args: --linux --x64
+          - os: ubuntu-24.04-arm
+            args: --linux --arm64
+          - os: windows-latest
+            args: --win
+          - os: macos-latest
+            args: --mac
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +39,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Build installers
-        run: npm run dist -- --publish never
+        run: npm run dist -- ${{ matrix.args }} --publish never
         env:
           # Builds are unsigned until signing certificates are configured.
           CSC_IDENTITY_AUTO_DISCOVERY: false

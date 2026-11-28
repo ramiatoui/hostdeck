@@ -195,6 +195,23 @@ class SshManager extends EventEmitter {
     for (const id of [...this.conns.keys()]) this.disconnect(id);
   }
 
+  /**
+   * A separate connection that the UI does not manage (used by phone access
+   * to keep its tunnel open). With `interactive: false` it never asks the
+   * user anything: an unknown host key or a missing password fails instead.
+   * Resolves with { client, jumps }; end them to close.
+   */
+  async openDedicated(serverId, { interactive = true } = {}) {
+    const mgr = interactive ? this : Object.assign(Object.create(this), { prompt: async () => null });
+    try {
+      const conn = await mgr._open(serverId, 0, []);
+      conn.client.on('close', () => { for (const j of conn.jumps) j.end(); });
+      return conn;
+    } catch (err) {
+      throw friendlyError(err, this.store.getServer(serverId));
+    }
+  }
+
   /** Open a client for a server, going through its jump host chain if any. */
   async _open(serverId, depth, chain) {
     if (depth > MAX_JUMP_DEPTH) throw new SshError('JUMP_LOOP', 'Too many jump hosts (or a loop in the jump host chain).');
@@ -309,7 +326,12 @@ class SshManager extends EventEmitter {
         }
       };
 
-      client.on('ready', () => done());
+      client.on('ready', () => {
+        // Send small packets (keystrokes, file requests) right away instead
+        // of waiting for Nagle's algorithm: up to 40 ms saved per round trip.
+        client.setNoDelay(true);
+        done();
+      });
       client.on('error', (err) => done(friendlyError(err, server)));
       client.on('close', () => done(new SshError('CLOSED', `Connection to ${server.host} closed during login.`)));
 
