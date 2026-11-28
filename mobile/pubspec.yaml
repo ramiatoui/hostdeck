@@ -1,0 +1,42 @@
+name: hostdeck
+description: Hostdeck for Android. Run commands, use a terminal and manage files on your servers and your own computer over SSH.
+publish_to: none
+version: 0.5.0+5
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dartssh2: ^4.2.0
+  xterm: ^4.0.0
+  pinenacl: ^0.6.0
+  flutter_secure_storage: ^10.3.4
+  mobile_scanner: ^7.5.0
+  file_picker: ^11.0.3
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: IBMPlexSans
+      fonts:
+        - asset: assets/fonts/IBMPlexSans-Regular.ttf
+        - asset: assets/fonts/IBMPlexSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexSans-SemiBold.ttf
+          weight: 600
+    - family: IBMPlexMono
+      fonts:
+        - asset: assets/fonts/IBMPlexMono-Regular.ttf
+        - asset: assets/fonts/IBMPlexMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexMono-SemiBold.ttf
+          weight: 600

@@ -1,0 +1,205 @@
+import 'dart:convert';
+
+import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hostdeck/models.dart';
+import 'package:hostdeck/ssh/health.dart';
+import 'package:hostdeck/ssh/keys.dart';
+import 'package:hostdeck/ssh/pairing.dart';
+import 'package:hostdeck/store.dart';
+import 'package:hostdeck/ui/files_tab.dart' show joinPath, parentOf, baseName;
+import 'package:hostdeck/ui/run_tab.dart' show risky, shellQuote;
+
+String _link(Map<String, dynamic> j) => 'hostdeck://pair?d=${base64Url.encode(utf8.encode(jsonEncode(j))).replaceAll('=', '')}';
+
+void main() {
+  group('pairing link', () {
+    final good = {
+      'v': 1,
+      'id': 'abc',
+      'n': 'laptop',
+      'os': 'linux',
+      'a': ['192.168.1.20', '100.64.1.2'],
+      'p': 47022,
+      'k': 'SHA256:Q0KyO4sElEwx/ep+KKLoGTkdbt2uSP4WSILn3HUpjU4',
+      't': '4KDI5jPydsjT88JebbAHBEpE',
+    };
+
+    test('reads what the desktop QR code carries', () {
+      final p = PairPayload.parse(_link(good));
+      expect(p.name, 'laptop');
+      expect(p.addresses, ['192.168.1.20', '100.64.1.2']);
+      expect(p.port, 47022);
+      expect(p.hostKey, startsWith('SHA256:'));
+      expect(p.token, '4KDI5jPydsjT88JebbAHBEpE');
+    });
+
+    test('reads the exact link produced by the desktop app', () {
+      // Decoded from a real QR code shown by Hostdeck 0.5.0 on Linux.
+      const link = 'hostdeck://pair?d=eyJ2IjoxLCJpZCI6ImYyZTRmOWIzYzlmODdhYTUiLCJuIjoidm0iLCJvcyI6ImxpbnV4IiwiYSI6WyIxOTIuMC4yLjIiXSwicCI6NDcwMjIsImsiOiJTSEEyNTY6UTBLeU80c0VsRXd4L2VwK0tLTG9HVGtkYnQydVNQNFdTSUxuM0hVcGpVNCIsInQiOiI0S0RJNWpQeWRzalQ4OEplYmJBSEJFcEUifQ';
+      final p = PairPayload.parse(link);
+      expect(p.name, 'vm');
+      expect(p.addresses, ['192.0.2.2']);
+      expect(p.hostKey, 'SHA256:Q0KyO4sElEwx/ep+KKLoGTkdbt2uSP4WSILn3HUpjU4');
+    });
+
+    test('rejects other codes with a helpful message', () {
+      expect(() => PairPayload.parse('https://example.com'), throwsFormatException);
+      expect(() => PairPayload.parse('hostdeck://pair?d=notbase64!!'), throwsFormatException);
+      expect(() => PairPayload.parse(_link({...good, 'v': 2})), throwsFormatException);
+      expect(() => PairPayload.parse(_link({...good}..remove('k'))), throwsFormatException);
+    });
+  });
+
+  group('health', () {
+    const sample = '12345.67 456.00\n@@hostdeck@@\n0.52 0.31 0.20 1/123 4567\n@@hostdeck@@\n4\n@@hostdeck@@\n'
+        'MemTotal:        8000000 kB\nMemFree:          500000 kB\nMemAvailable:    2000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n'
+        '@@hostdeck@@\n/dev/vda1 41152736 33000000 8152736 81% /';
+
+    test('parses the same output as the desktop app', () {
+      final h = Health.parse(sample);
+      expect(h.uptimeSec, 12345);
+      expect(h.load, [0.52, 0.31, 0.20]);
+      expect(h.cpus, 4);
+      expect(h.memory!.percent, 75);
+      expect(h.disk!.percent, 81);
+      expect(h.disk!.mount, '/');
+    });
+
+    test('unknown systems give empty health', () {
+      expect(Health.parse('').isEmpty, isTrue);
+      expect(Health.parse('garbage').isEmpty, isTrue);
+    });
+
+    test('reads a computer’s JSON health', () {
+      final h = Health.fromAgentJson(jsonEncode({
+        'uptimeSec': 100,
+        'load': null,
+        'cpus': 8,
+        'memory': {'total': 1000, 'used': 500, 'available': 500, 'percent': 50},
+        'disk': {'mount': 'C:\\', 'total': 1000, 'used': 900, 'available': 100, 'percent': 90},
+      }));
+      expect(h.load, isNull);
+      expect(h.memory!.percent, 50);
+      expect(h.disk!.mount, 'C:\\');
+    });
+
+    test('formats sizes and uptime', () {
+      expect(formatBytes(512), '512 B');
+      expect(formatBytes(1536), '1.5 KB');
+      expect(formatUptime(90061), '1d 1h');
+      expect(formatUptime(3700), '1h 1m');
+    });
+  });
+
+  group('keys', () {
+    test('a new phone key is Ed25519 and signs', () {
+      final pem = generatePhoneKey();
+      expect(pem, contains('BEGIN OPENSSH PRIVATE KEY'));
+      final key = parsePrivateKey(pem).single;
+      expect(key.name, 'ssh-ed25519');
+      final line = publicKeyLine(key);
+      expect(line, startsWith('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5'));
+      final sig = key.sign(Uint8List.fromList([1, 2, 3]));
+      expect(sig.encode().length, greaterThan(64));
+    });
+
+    test('encrypted keys ask for their passphrase', () {
+      final key = parsePrivateKey(generatePhoneKey()).single as OpenSSHKeyPair;
+      final locked = key.toPem(passphrase: 'pass phrase');
+      expect(() => parsePrivateKey(locked), throwsA(isA<KeyNeedsPassphrase>()));
+      expect(() => parsePrivateKey(locked, 'wrong'), throwsA(isA<KeyNeedsPassphrase>()));
+      expect(parsePrivateKey(locked, 'pass phrase').single.name, 'ssh-ed25519');
+    });
+  });
+
+  group('store', () {
+    test('servers copied from a computer keep secrets apart and trust host keys', () async {
+      final files = MemoryFileBackend();
+      final secrets = MemorySecretBackend();
+      final store = AppStore(files: files, secrets: secrets);
+      await store.load();
+      final r = await store.importFromComputer({
+        'servers': [
+          {'id': 's1', 'name': 'db', 'group': 'Prod', 'host': '10.0.0.5', 'port': 22, 'username': 'ubuntu', 'auth': 'password', 'password': 's3cret', 'hostKey': {'type': 'ssh-ed25519', 'fingerprint': 'SHA256:abc'}},
+          {'id': 's2', 'name': 'web', 'host': 'web.example', 'port': 2222, 'username': 'deploy', 'auth': 'key', 'keyText': '-----BEGIN OPENSSH PRIVATE KEY-----x', 'jumpId': 's1'},
+        ],
+        'snippets': [
+          {'name': 'Disk', 'command': 'df -h'},
+        ],
+      });
+      expect(r.added, 2);
+      expect(files.text, isNot(contains('s3cret')));
+      expect(files.text, isNot(contains('PRIVATE KEY')));
+      expect((await store.secretsFor('s1')).password, 's3cret');
+      expect(store.knownHost('10.0.0.5', 22)!.fingerprint, 'SHA256:abc');
+      expect(store.server('s2')!.jumpId, 's1');
+      expect(store.snippets.single.command, 'df -h');
+
+      // Reload from disk.
+      final again = AppStore(files: files, secrets: secrets);
+      await again.load();
+      expect(again.servers.map((s) => s.name), ['db', 'web']);
+      expect(again.groups(), ['Prod']);
+
+      // Importing again updates instead of duplicating; deleting removes secrets.
+      final r2 = await again.importFromComputer({'servers': [{'id': 's1', 'name': 'db2', 'host': '10.0.0.5', 'auth': 'password'}]});
+      expect(r2.updated, 1);
+      expect(again.servers.length, 2);
+      await again.deleteServer('s1');
+      expect(secrets.values.containsKey('server.s1'), isFalse);
+      expect(again.server('s2')!.jumpId, '');
+    });
+
+    test('the phone key is created once and kept', () async {
+      final store = AppStore(files: MemoryFileBackend(), secrets: MemorySecretBackend());
+      final a = await store.phoneKey();
+      final b = await store.phoneKey();
+      expect(publicKeyLine(a), publicKeyLine(b));
+    });
+
+    test('history keeps the newest unique commands first', () async {
+      final store = AppStore(files: MemoryFileBackend(), secrets: MemorySecretBackend());
+      await store.addHistory('x', 'ls');
+      await store.addHistory('x', 'df -h');
+      await store.addHistory('x', 'ls');
+      expect(store.historyFor('x'), ['ls', 'df -h']);
+    });
+
+    test('a computer keeps its relay after info updates', () {
+      final c = Computer(id: 'a', name: 'laptop', hostKey: 'SHA256:x', addresses: ['192.168.1.2'], port: 47022);
+      c.applyInfo({
+        'name': 'laptop',
+        'os': 'win32',
+        'user': 'rami',
+        'lan': {'addresses': ['192.168.1.9'], 'port': 47023, 'enabled': true},
+        'relay': {'host': 'web-1.example', 'port': 22, 'username': 'ubuntu', 'hostKey': 'SHA256:r', 'tunnelPort': 34567},
+      });
+      expect(c.isWindows, isTrue);
+      expect(c.addresses, ['192.168.1.9']);
+      expect(c.relay!.tunnelPort, 34567);
+      final round = Computer.fromJson(jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>);
+      expect(round.relay!.host, 'web-1.example');
+      expect(round.subtitle, 'Windows · rami');
+    });
+  });
+
+  group('helpers', () {
+    test('paths', () {
+      expect(joinPath('/', 'etc'), '/etc');
+      expect(joinPath('/home/u', 'a.txt'), '/home/u/a.txt');
+      expect(parentOf('/home/u'), '/home');
+      expect(parentOf('/home'), '/');
+      expect(parentOf('/C:/Users'), '/C:');
+      expect(baseName('/etc/nginx/nginx.conf'), 'nginx.conf');
+    });
+
+    test('risky commands are caught like on the desktop', () {
+      expect(risky.hasMatch('rm -rf /'), isTrue);
+      expect(risky.hasMatch('sudo reboot'), isTrue);
+      expect(risky.hasMatch('rm -rf ./build'), isFalse);
+      expect(risky.hasMatch('df -h'), isFalse);
+      expect(shellQuote("it's"), "'it'\\''s'");
+    });
+  });
+}

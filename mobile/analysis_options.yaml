@@ -1,0 +1,16 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+  errors:
+    # Keep CI strict on real problems; style hints stay hints.
+    unused_import: error
+    unused_local_variable: error
+    dead_code: error
+
+linter:
+  rules:
+    prefer_single_quotes: true
+    avoid_print: true
+    use_build_context_synchronously: true

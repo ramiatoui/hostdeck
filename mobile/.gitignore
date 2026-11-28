@@ -1,0 +1,13 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+pubspec.lock.bak
+*.iml
+.idea/
+# Golden screenshots are produced in CI only
+test/goldens/failures/

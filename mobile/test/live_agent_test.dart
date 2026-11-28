@@ -1,0 +1,142 @@
+// Tests the app's SSH code against the real desktop agent. CI starts it with
+// `node scripts/phone-harness.js <file>` and sets HOSTDECK_HARNESS=<file>.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hostdeck/models.dart';
+import 'package:hostdeck/ssh/connector.dart';
+import 'package:hostdeck/ssh/health.dart';
+import 'package:hostdeck/ssh/pairing.dart';
+import 'package:hostdeck/store.dart';
+
+class AutoPrompter implements Prompter {
+  final asked = <String>[];
+  @override
+  Future<HostKeyAnswer> hostKey(PromptLabel who, {required String type, required String fingerprint, String? previous}) async {
+    asked.add('hostkey ${who.host}:${who.port}');
+    return HostKeyAnswer.trust;
+  }
+
+  @override
+  Future<List<String>?> keyboardInteractive(PromptLabel who, SSHUserInfoRequest request) async => null;
+  @override
+  Future<String?> passphrase(PromptLabel who, {required bool retry}) async => null;
+  @override
+  Future<String?> password(PromptLabel who) async => null;
+}
+
+Future<({String out, String err, int? code})> run(SSHClient c, String command) async {
+  final r = await c.runWithResult(command);
+  return (out: utf8.decode(r.stdout), err: utf8.decode(r.stderr), code: r.exitCode);
+}
+
+void main() {
+  final harnessFile = Platform.environment['HOSTDECK_HARNESS'];
+  final skip = harnessFile == null ? 'Set HOSTDECK_HARNESS (see scripts/phone-harness.js)' : null;
+
+  test('pair, then run, terminal, files, health, copy servers and relay', () async {
+    final h = jsonDecode(File(harnessFile!).readAsStringSync()) as Map<String, dynamic>;
+    final store = AppStore(files: MemoryFileBackend(), secrets: MemorySecretBackend());
+    await store.load();
+    final prompter = AutoPrompter();
+    final connector = Connector(hosts: store, prompter: prompter);
+    final key = await store.phoneKey();
+
+    // Pairing: the harness approves automatically.
+    final statuses = <String>[];
+    final payload = PairPayload.parse(h['link'] as String);
+    final computer = await connector.pair(payload, key, 'CI phone', onStatus: statuses.add);
+    expect(statuses.any((s) => s.startsWith('Approve “CI phone”')), isTrue, reason: statuses.join(' | '));
+    expect(computer.relay, isNotNull);
+    expect(computer.relay!.tunnelPort, (h['relay'] as Map)['tunnelPort']);
+    expect(computer.deviceId, isNotNull);
+    await store.saveComputer(computer);
+
+    // A second pairing with the used code fails cleanly.
+    await expectLater(connector.pair(payload, key, 'Again'), throwsA(isA<ConnectError>()));
+
+    // On the local network.
+    final lan = await connector.connectComputer(computer, key);
+    expect(lan.via, 'lan');
+    final r = await run(lan.client, 'echo hello; echo oops 1>&2; exit 3');
+    expect(r.out.trim(), 'hello');
+    expect(r.err.trim(), 'oops');
+    expect(r.code, 3);
+
+    final health = Health.fromAgentJson((await run(lan.client, 'hostdeck:health')).out);
+    expect(health.memory, isNotNull);
+    expect(health.uptimeSec, greaterThan(0));
+
+    // Terminal with a real pty, resized.
+    final shell = await lan.client.shell(pty: const SSHPtyConfig(width: 100, height: 30));
+    final buf = StringBuffer();
+    final sub = shell.stdout.listen((d) => buf.write(utf8.decode(d, allowMalformed: true)));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    shell.resizeTerminal(120, 40);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    shell.write(Uint8List.fromList(utf8.encode('stty size; exit\n')));
+    await shell.done.timeout(const Duration(seconds: 15));
+    await sub.cancel();
+    expect(buf.toString(), contains('40 120'));
+
+    // Files.
+    final sftp = await lan.client.sftp();
+    final home = await sftp.absolute('.');
+    expect(home, h['home']);
+    final dir = '$home/hostdeck-phone-test';
+    final names = (await sftp.listdir(dir)).map((n) => n.filename).toList();
+    expect(names, contains('hello.txt'));
+    final f = await sftp.open('$dir/hello.txt');
+    expect(utf8.decode(await f.readBytes()), 'Hello from the computer\n');
+    await f.close();
+    final w = await sftp.open('$dir/from-phone.txt', mode: SftpFileOpenMode.create | SftpFileOpenMode.truncate | SftpFileOpenMode.write);
+    await w.writeBytes(Uint8List.fromList(utf8.encode('written by the phone')));
+    await w.close();
+    expect(File('${h['files']}/from-phone.txt').readAsStringSync(), 'written by the phone');
+    // A 2 MB upload arrives intact.
+    final big = Uint8List.fromList(List.generate(2 * 1024 * 1024 + 7, (i) => i % 251));
+    final wb = await sftp.open('$dir/big.bin', mode: SftpFileOpenMode.create | SftpFileOpenMode.truncate | SftpFileOpenMode.write);
+    await wb.write(Stream.fromIterable([big.sublist(0, 1000000), big.sublist(1000000)])).done;
+    await wb.close();
+    expect(File('${h['files']}/big.bin').readAsBytesSync(), big);
+    await sftp.rename('$dir/from-phone.txt', '$dir/renamed.txt');
+    await sftp.remove('$dir/renamed.txt');
+    await sftp.remove('$dir/big.bin');
+    await sftp.mkdir('$dir/sub');
+    await sftp.rmdir('$dir/sub');
+
+    // Copy servers (approved by the harness), with secrets and host keys.
+    final copied = await runJson(lan.client, 'hostdeck:servers');
+    final result = await store.importFromComputer(copied);
+    expect(result.added, 2);
+    final relayServer = store.servers.firstWhere((s) => s.name == 'relay');
+    expect((await store.secretsFor(relayServer.id)).password, 'relay-pass');
+    expect(store.knownHost(relayServer.host, relayServer.port), isNotNull);
+    lan.close();
+
+    // From anywhere: through the relay server only.
+    final away = Computer.fromJson(computer.toJson())
+      ..lanEnabled = false
+      ..addresses = [];
+    final statuses2 = <String>[];
+    final viaRelay = await connector.connectComputer(away, key, onStatus: statuses2.add);
+    expect(viaRelay.via, 'relay');
+    expect(statuses2.last, startsWith('Connecting through'));
+    expect((await run(viaRelay.client, 'echo through the tunnel')).out.trim(), 'through the tunnel');
+    viaRelay.close();
+
+    // A copied server connects with its copied password and trusted key.
+    final server = await connector.connectServer(relayServer, secretsFor: store.secretsFor, lookup: store.server);
+    expect((await run(server.client, 'echo server')).out.trim(), 'server');
+    server.close();
+    expect(prompter.asked, isEmpty, reason: 'host keys came from the computer and the pairing code');
+
+    // A wrong pinned key is refused.
+    final impostor = Computer.fromJson({...computer.toJson(), 'hostKey': 'SHA256:not-the-right-key'});
+    await expectLater(connector.connectComputer(impostor, key), throwsA(isA<ConnectError>()));
+  }, skip: skip, timeout: const Timeout(Duration(minutes: 3)));
+}

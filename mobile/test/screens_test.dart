@@ -1,0 +1,187 @@
+// Renders the main screens with real fonts so CI can produce screenshots
+// (flutter test --update-goldens test/screens_test.dart).
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hostdeck/main.dart';
+import 'package:hostdeck/models.dart';
+import 'package:hostdeck/sessions.dart';
+import 'package:hostdeck/ssh/connector.dart';
+import 'package:hostdeck/ssh/health.dart';
+import 'package:hostdeck/store.dart';
+import 'package:hostdeck/ui/pair_screen.dart';
+import 'package:hostdeck/ui/prompts.dart';
+import 'package:hostdeck/ui/run_tab.dart';
+import 'package:hostdeck/ui/scope.dart';
+import 'package:hostdeck/ui/server_form.dart';
+import 'package:hostdeck/ui/target_screen.dart';
+import 'package:hostdeck/ui/theme.dart';
+
+Future<void> _loadFonts() async {
+  Future<void> family(String name, List<String> files) async {
+    final loader = FontLoader(name);
+    for (final f in files) {
+      loader.addFont(rootBundle.load('assets/fonts/$f'));
+    }
+    await loader.load();
+  }
+
+  await family('IBMPlexSans', ['IBMPlexSans-Regular.ttf', 'IBMPlexSans-Medium.ttf', 'IBMPlexSans-SemiBold.ttf']);
+  await family('IBMPlexMono', ['IBMPlexMono-Regular.ttf', 'IBMPlexMono-Medium.ttf', 'IBMPlexMono-SemiBold.ttf']);
+  final root = Platform.environment['FLUTTER_ROOT'];
+  if (root != null) {
+    final icons = File('$root/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
+    if (icons.existsSync()) {
+      final bytes = icons.readAsBytesSync();
+      final loader = FontLoader('MaterialIcons')..addFont(Future.value(ByteData.view(bytes.buffer)));
+      await loader.load();
+    }
+  }
+}
+
+Future<AppStore> _store({bool empty = false}) async {
+  final store = AppStore(files: MemoryFileBackend(), secrets: MemorySecretBackend());
+  await store.load();
+  if (empty) return store;
+  store.computers.add(Computer(
+    id: 'c1',
+    name: 'rami-thinkpad',
+    os: 'linux',
+    user: 'rami',
+    hostKey: 'SHA256:x',
+    addresses: ['192.168.1.20'],
+    port: 47022,
+    relay: const Relay(host: 'web-1.example.com', port: 22, username: 'ubuntu', tunnelPort: 41022),
+  ));
+  store.servers.addAll([
+    Server(id: 's1', name: 'web-1', group: 'Scaleway', host: '51.15.20.10', username: 'ubuntu'),
+    Server(id: 's2', name: 'db-1', group: 'Scaleway', host: '10.0.0.5', username: 'ubuntu', jumpId: 's1'),
+    Server(id: 's3', name: 'api-prod', group: 'AWS', host: 'ec2-3-120-44-1.eu-central-1.compute.amazonaws.com', username: 'ec2-user', auth: AuthType.key),
+    Server(id: 's4', name: 'home-nas', host: '192.168.1.50', port: 2222, username: 'admin'),
+  ]);
+  return store;
+}
+
+Widget _app(AppStore store, {Widget? home}) {
+  final key = GlobalKey<NavigatorState>();
+  final sessions = Sessions(store, Connector(hosts: store, prompter: DialogPrompter(key)));
+  if (home == null) return HostdeckApp(store: store, sessions: sessions, navigatorKey: key, themeMode: ThemeMode.dark);
+  return AppScope(
+    store: store,
+    sessions: sessions,
+    child: MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(Brightness.dark), home: home),
+  );
+}
+
+void main() {
+  setUpAll(_loadFonts);
+
+  Future<void> phone(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.reset);
+  }
+
+  testWidgets('home', (tester) async {
+    await phone(tester);
+    await tester.pumpWidget(_app(await _store()));
+    await tester.pumpAndSettle();
+    expect(find.text('rami-thinkpad'), findsOneWidget);
+    expect(find.text('Scaleway'), findsOneWidget);
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/home.png'));
+  });
+
+  testWidgets('home, empty', (tester) async {
+    await phone(tester);
+    await tester.pumpWidget(_app(await _store(empty: true)));
+    await tester.pumpAndSettle();
+    expect(find.text('Pair with your computer'), findsOneWidget);
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/home-empty.png'));
+  });
+
+  testWidgets('add menu', (tester) async {
+    await phone(tester);
+    await tester.pumpWidget(_app(await _store()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    expect(find.text('Pair with a computer'), findsOneWidget);
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/add-menu.png'));
+  });
+
+  testWidgets('server form', (tester) async {
+    await phone(tester);
+    final store = await _store();
+    await tester.pumpWidget(_app(store, home: ServerForm(server: store.server('s3'))));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit server'), findsOneWidget);
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/server-form.png'));
+  });
+
+  testWidgets('pair screen', (tester) async {
+    await phone(tester);
+    await tester.pumpWidget(_app(await _store(), home: const PairScreen(scanner: false)));
+    await tester.pumpAndSettle();
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/pair.png'));
+  });
+
+  testWidgets('server screen with health and results', (tester) async {
+    await phone(tester);
+    final store = await _store();
+    final app = _app(store, home: TargetScreen(target: store.server('s1')!, autoConnect: false));
+    await tester.pumpWidget(app);
+    final scope = AppScope.of(tester.element(find.byType(TargetScreen)));
+    scope.sessions.of(store.server('s1')!).health = Health.parse(
+      '1209600 0\n@@hostdeck@@\n0.42 0.30 0.22 1/1 1\n@@hostdeck@@\n2\n@@hostdeck@@\nMemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n@@hostdeck@@\n/dev/sda1 100 82 18 82% /',
+    );
+    scope.sessions.refresh();
+    await tester.pumpAndSettle();
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/server.png'));
+  });
+
+  testWidgets('result cards', (tester) async {
+    await phone(tester);
+    final store = await _store();
+    final ok = RunResult('df -h')
+      ..append('Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        40G   33G  7.2G  82% /\ntmpfs           2.0G     0  2.0G   0% /dev/shm\n')
+      ..running = false
+      ..exitCode = 0
+      ..took = const Duration(milliseconds: 184);
+    final failed = RunResult('systemctl restart nginx')
+      ..append('Job for nginx.service failed because the control process exited with error code.\n')
+      ..running = false
+      ..exitCode = 1
+      ..took = const Duration(milliseconds: 912);
+    final running = RunResult('docker compose pull')..append('Pulling web ... downloading\n');
+    await tester.pumpWidget(_app(
+      store,
+      home: Scaffold(
+        appBar: AppBar(title: const Text('web-1')),
+        body: ListView(padding: const EdgeInsets.all(12), children: [
+          for (final r in [running, failed, ok]) ResultCard(result: r, onStop: () {}, onAgain: () {}),
+        ]),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 100));
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/results.png'));
+  });
+
+  testWidgets('pairing link errors are shown', (tester) async {
+    await phone(tester);
+    await tester.pumpWidget(_app(await _store(), home: const PairScreen(scanner: false)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste a pairing link instead'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'https://example.com');
+    await tester.tap(find.text('Pair'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('not a Hostdeck pairing code'), findsOneWidget);
+  });
+
+  test('describeError keeps messages short', () {
+    expect(describeError(const ConnectError('x')), 'x');
+    expect(describeError(const SocketException('Connection refused')), contains('refused'));
+  });
+}
