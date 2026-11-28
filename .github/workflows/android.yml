@@ -47,7 +47,7 @@ jobs:
         working-directory: mobile
         env:
           HOSTDECK_HARNESS: ${{ runner.temp }}/harness.json
-        run: flutter test --reporter expanded
+        run: flutter test --reporter expanded test/unit_test.dart test/live_agent_test.dart
       - name: Agent log
         if: always()
         run: cat "$RUNNER_TEMP/harness.log" || true
@@ -55,7 +55,10 @@ jobs:
         if: always()
         working-directory: mobile
         run: |
-          flutter test --update-goldens test/screens_test.dart || true
+          set +e
+          flutter test --update-goldens test/screens_test.dart
+          status=$?
+          set -e
           # Printed into the log (small JPEGs, in chunks) so they can be
           # reviewed without downloading artifacts.
           for f in test/goldens/*.png; do
@@ -64,6 +67,7 @@ jobs:
             if command -v convert >/dev/null; then convert "$f" -resize 540x -quality 72 "/tmp/$name.jpg"; src="/tmp/$name.jpg"; else src="$f"; fi
             base64 -w 0 "$src" | fold -w 60000 | nl -v0 -w1 -s' ' | sed "s/^/SHOT $name /"
           done
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:

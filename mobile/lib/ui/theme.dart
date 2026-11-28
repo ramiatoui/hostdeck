@@ -54,6 +54,8 @@ ThemeData buildTheme(Brightness brightness) {
           outlineVariant: Color(0xFF2F3B50),
           primaryContainer: Color(0xFF3A3220),
           onPrimaryContainer: Color(0xFFFFE2A8),
+          secondaryContainer: Color(0xFF4A3D22),
+          onSecondaryContainer: Color(0xFFFFE2A8),
         )
       : const ColorScheme(
           brightness: Brightness.light,
@@ -75,6 +77,8 @@ ThemeData buildTheme(Brightness brightness) {
           outlineVariant: Color(0xFFD5DBE4),
           primaryContainer: Color(0xFFFFF1D6),
           onPrimaryContainer: Color(0xFF5A3D00),
+          secondaryContainer: Color(0xFFFFE7B8),
+          onSecondaryContainer: Color(0xFF4A3300),
         );
   final base = ThemeData(
     useMaterial3: true,
@@ -95,6 +99,12 @@ ThemeData buildTheme(Brightness brightness) {
       titleTextStyle: TextStyle(fontFamily: 'IBMPlexSans', fontSize: 19, fontWeight: FontWeight.w600, color: scheme.onSurface),
     ),
     dividerColor: scheme.outlineVariant,
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: scheme.primary,
+      foregroundColor: scheme.onPrimary,
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: dark ? const Color(0xFF2A3547) : Hd.ink,

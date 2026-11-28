@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:file_picker/file_picker.dart';
@@ -126,7 +125,10 @@ class _FilesTabState extends State<FilesTab> with AutomaticKeepAliveClientMixin 
       // Follow links to folders.
       try {
         final st = await (await _sftp()).stat(e.path);
-        if (st.isDirectory) return _load(e.path);
+        if (st.isDirectory) {
+          await _load(e.path);
+          return;
+        }
       } catch (_) {}
     }
     if (e.size > maxEditBytes) {

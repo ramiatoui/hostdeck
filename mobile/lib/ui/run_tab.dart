@@ -176,8 +176,16 @@ class _RunTabState extends State<RunTab> with AutomaticKeepAliveClientMixin {
               enableSuggestions: false,
               keyboardType: TextInputType.multiline,
               style: Hd.monoStyle(context, size: 14),
-              decoration: fieldDecoration(context, '', hint: widget.target is Computer && (widget.target as Computer).isWindows ? 'Get-Process' : 'df -h', mono: true)
-                  .copyWith(labelText: null, contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14)),
+              decoration: InputDecoration(
+                hintText: widget.target is Computer && (widget.target as Computer).isWindows ? 'Command, e.g. Get-Process' : 'Command, e.g. df -h',
+                hintStyle: Hd.monoStyle(context, size: 14, color: Hd.muted(context)),
+                filled: true,
+                fillColor: Theme.of(context).colorScheme.surfaceContainer,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Hd.line(context))),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Hd.line(context))),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.6)),
+              ),
             ),
           ),
           const SizedBox(width: 8),
