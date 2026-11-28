@@ -13,9 +13,10 @@ import 'theme.dart';
 
 /// One server or computer: Run, Terminal and Files.
 class TargetScreen extends StatefulWidget {
-  const TargetScreen({super.key, required this.target, this.initialTab = 0, this.autoConnect = true});
+  const TargetScreen({super.key, required this.target, this.initialTab = 0, this.autoConnect = true, this.initialResults = const []});
 
   final Target target;
+  final List<RunResult> initialResults;
   final int initialTab;
   final bool autoConnect;
 
@@ -92,7 +93,7 @@ class _TargetScreenState extends State<TargetScreen> {
             if (live.health != null) HealthStrip(health: live.health!),
             Expanded(
               child: IndexedStack(index: _tab, children: [
-                RunTab(target: t),
+                RunTab(target: t, initialResults: widget.initialResults),
                 _opened.contains(1) ? TerminalTab(target: t, active: _tab == 1) : const SizedBox.shrink(),
                 _opened.contains(2) ? FilesTab(target: t) : const SizedBox.shrink(),
               ]),

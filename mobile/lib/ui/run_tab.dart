@@ -67,8 +67,11 @@ class RunResult {
 }
 
 class RunTab extends StatefulWidget {
-  const RunTab({super.key, required this.target});
+  const RunTab({super.key, required this.target, this.initialResults = const []});
   final Target target;
+
+  /// Results to show from the start (screenshot tests).
+  final List<RunResult> initialResults;
 
   @override
   State<RunTab> createState() => _RunTabState();
@@ -76,7 +79,7 @@ class RunTab extends StatefulWidget {
 
 class _RunTabState extends State<RunTab> with AutomaticKeepAliveClientMixin {
   final _command = TextEditingController();
-  final _results = <RunResult>[];
+  late final _results = <RunResult>[...widget.initialResults];
 
   @override
   bool get wantKeepAlive => true;

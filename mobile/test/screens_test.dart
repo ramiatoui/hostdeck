@@ -129,18 +129,63 @@ void main() {
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/pair.png'));
   });
 
+  List<RunResult> demoResults() => [
+        RunResult('docker ps --format "{{.Names}}: {{.Status}}"')
+          ..append('web: Up 3 days\napi: Up 3 days\npostgres: Up 3 days (healthy)\n')
+          ..running = false
+          ..exitCode = 0
+          ..took = const Duration(milliseconds: 241),
+        RunResult('df -h /')
+          ..append('Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        40G   33G  7.2G  82% /\n')
+          ..running = false
+          ..exitCode = 0
+          ..took = const Duration(milliseconds: 96),
+      ];
+
+  Future<void> openFromList(WidgetTester tester, AppStore store, Widget screen, {bool settle = true}) async {
+    await tester.pumpWidget(_app(store, home: Builder(builder: (context) => const Scaffold())));
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    nav.push(MaterialPageRoute<void>(builder: (_) => screen));
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+  }
+
   testWidgets('server screen with health and results', (tester) async {
     await phone(tester);
     final store = await _store();
-    final app = _app(store, home: TargetScreen(target: store.server('s1')!, autoConnect: false));
-    await tester.pumpWidget(app);
+    final server = store.server('s1')!;
+    await openFromList(tester, store, TargetScreen(target: server, autoConnect: false, initialResults: demoResults()));
     final scope = AppScope.of(tester.element(find.byType(TargetScreen)));
-    scope.sessions.of(store.server('s1')!).health = Health.parse(
-      '1209600 0\n@@hostdeck@@\n0.42 0.30 0.22 1/1 1\n@@hostdeck@@\n2\n@@hostdeck@@\nMemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n@@hostdeck@@\n/dev/sda1 100 82 18 82% /',
-    );
+    scope.sessions.of(server)
+      ..fakeConnected = true
+      ..health = Health.parse(
+        '1209600 0\n@@hostdeck@@\n0.42 0.30 0.22 1/1 1\n@@hostdeck@@\n2\n@@hostdeck@@\nMemTotal: 4000000 kB\nMemAvailable: 1000000 kB\n@@hostdeck@@\n/dev/sda1 100 82 18 82% /',
+      );
     scope.sessions.refresh();
     await tester.pumpAndSettle();
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/server.png'));
+  });
+
+  testWidgets('computer screen', (tester) async {
+    await phone(tester);
+    final store = await _store();
+    final computer = store.computer('c1')!;
+    await openFromList(tester, store, TargetScreen(target: computer, autoConnect: false, initialResults: [
+      RunResult('git -C ~/projects/hostdeck pull')
+        ..append('Updating 896eaeb..47c88de\nFast-forward\n 12 files changed, 1840 insertions(+)\n')
+        ..running = false
+        ..exitCode = 0
+        ..took = const Duration(milliseconds: 1320),
+    ]));
+    final scope = AppScope.of(tester.element(find.byType(TargetScreen)));
+    scope.sessions.of(computer).fakeConnected = true;
+    scope.sessions.refresh();
+    await tester.pumpAndSettle();
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/computer.png'));
   });
 
   testWidgets('result cards', (tester) async {
@@ -179,9 +224,10 @@ void main() {
     terminal.write('3f2a9c1e4b7d   nginx:1.27     Up 3 days      0.0.0.0:80->80/tcp\r\n');
     terminal.write('9b1c2d3e4f5a   postgres:16    Up 3 days      5432/tcp\r\n');
     terminal.write('\x1b[1;32mubuntu@web-1\x1b[0m:\x1b[1;34m~\x1b[0m\$ ');
-    await tester.pumpWidget(_app(
+    await openFromList(
+      tester,
       await _store(),
-      home: Scaffold(
+      Scaffold(
         appBar: AppBar(title: const Text('web-1')),
         body: Container(
           color: terminalTheme.background,
@@ -198,8 +244,8 @@ void main() {
           ]),
         ),
       ),
-    ));
-    await tester.pump(const Duration(milliseconds: 100));
+      settle: false,
+    );
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/terminal.png'));
   });
 

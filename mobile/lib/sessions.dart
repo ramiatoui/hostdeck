@@ -26,7 +26,11 @@ class Live {
   Timer? _healthTimer;
   Future<void>? _pending;
 
-  bool get connected => state == LinkState.connected && conn != null && !conn!.isClosed;
+  /// Lets screenshot tests show a connected screen without a server.
+  @visibleForTesting
+  bool fakeConnected = false;
+
+  bool get connected => fakeConnected || (state == LinkState.connected && conn != null && !conn!.isClosed);
   String get via => conn?.via ?? '';
   SSHClient get client {
     final c = conn;
