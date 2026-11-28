@@ -164,7 +164,9 @@ h3 { margin: 0 0 8px; font-size: 21px; line-height: 1.3; font-weight: 600; }
 .local li span { color: var(--slate-muted); font-size: 15px; }
 .local code { background: #0f141c; color: var(--slate-text); }
 
-.downloads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.downloads { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px; }
+.phones { width: 100%; height: auto; display: block; }
+.shot-phones { width: 100%; max-width: 760px; height: auto; display: block; margin: 0 auto; }
 .dl { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 10px; }
 .dl.mine { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
 .dl h3 { margin: 0; }

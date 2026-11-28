@@ -2,10 +2,11 @@
 (function () {
   // ---- download button for the visitor's platform
   const ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
-  const os = /mac/i.test(ua) ? 'mac' : /win/i.test(ua) ? 'windows' : /linux|x11|cros/i.test(ua) ? 'linux' : null;
-  const names = { mac: 'macOS', windows: 'Windows', linux: 'Linux' };
+  const android = /android/i.test(navigator.userAgent);
+  const os = android ? 'android' : /mac/i.test(ua) ? 'mac' : /win/i.test(ua) ? 'windows' : /linux|x11|cros/i.test(ua) ? 'linux' : null;
+  const names = { mac: 'macOS', windows: 'Windows', linux: 'Linux', android: 'Android' };
   const cta = document.getElementById('cta-download');
-  if (os && cta && !/android|iphone|ipad/i.test(navigator.userAgent)) {
+  if (os && cta && !/iphone|ipad/i.test(navigator.userAgent)) {
     cta.querySelector('span').textContent = `Download for ${names[os]}`;
     const card = document.querySelector(`.dl[data-os="${os}"]`);
     if (card) {

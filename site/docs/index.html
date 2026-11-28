@@ -39,6 +39,10 @@
         <a href="#terminal">Terminal</a>
         <a href="#files">Files and editing</a>
         <a href="#browser">Browser</a>
+        <p>Phone</p>
+        <a href="#android">Android app</a>
+        <a href="#phone-access">Phone access</a>
+        <a href="#phone-anywhere">From anywhere</a>
         <p>Reference</p>
         <a href="#shortcuts">Keyboard shortcuts</a>
         <a href="#data">Your data and security</a>
@@ -249,6 +253,60 @@
         <p>The browser needs the server to be connected and keeps the connection open while you use it. If the connection drops, the page is hidden until you choose <strong>Reconnect</strong>, then it picks up where you were. Pages stay open while you switch to other tabs or servers.</p>
         <p>Behind the scenes, Hostdeck runs a small proxy on your computer, listening on <code>127.0.0.1</code> only, that opens each connection from the server's side. It is the same thing <code>ssh -D</code> does, and it stops when you disconnect. The server needs SSH port forwarding enabled, which is the default for OpenSSH.</p>
 
+        <h2 id="android">Android app</h2>
+        <p>Hostdeck for Android keeps your servers on your phone, with the same three tools as the desktop: <strong>Run</strong>, <strong>Terminal</strong> and <strong>Files</strong>. It can also use your own computer through <a href="#phone-access">phone access</a>.</p>
+        <figure>
+          <img class="shot-phones" src="../assets/phones.webp" width="1208" height="860" loading="lazy" alt="Hostdeck on Android: the server list, the Run tab with results, and a terminal with a key bar">
+        </figure>
+        <h3>Install</h3>
+        <ol>
+          <li>On your phone, open the <a href="https://github.com/ramiatoui/hostdeck/releases/latest">latest release</a> and download <code>Hostdeck-…-android-arm64.apk</code>. For a phone older than about 2017, take the <code>-arm.apk</code> one.</li>
+          <li>Open the file. Android asks to allow installing apps from your browser or file manager the first time: allow it, then choose <strong>Install</strong>.</li>
+        </ol>
+        <p>The app needs Android 7 or later. It asks for the camera only when you scan a pairing code.</p>
+        <h3>Get your servers onto the phone</h3>
+        <ul>
+          <li><strong>Copy them from your computer</strong>: pair the phone (below), then choose <strong>Copy my servers from this computer</strong>. Your computer asks you to allow it, then sends the servers with their saved passwords, keys and trusted host keys. Key files on the computer are sent as their contents, so the phone can use them on its own.</li>
+          <li><strong>Add one by hand</strong>: tap <strong>+</strong> → <strong>Add a server</strong>. Password, private key (pasted or loaded from a file) and 2FA prompts work like on the desktop, and so do jump hosts.</li>
+        </ul>
+        <h3>On the phone</h3>
+        <ul>
+          <li><strong>Run</strong>: type a command and tap Run. Recent commands and common ones (<code>df -h</code>, <code>docker ps</code>…) sit under the box. Output streams in; long output can be expanded or copied.</li>
+          <li><strong>Terminal</strong>: a full terminal for <code>htop</code>, <code>vim</code> and long sessions. The bar above the keyboard has Esc, Tab, Ctrl, Alt, arrows, Home, End, page keys and Paste. Tap <strong>Ctrl</strong> then a letter for Ctrl+letter, for example Ctrl, C to stop a command.</li>
+          <li><strong>Files</strong>: browse, filter, upload from the phone, download to the phone, rename, delete and edit text files. Saving checks that nobody changed the file on the server since you opened it.</li>
+          <li>Disk, memory, load and uptime show under the server name while connected.</li>
+        </ul>
+        <p>Passwords, keys and the phone's own key are kept in Android's secure storage, encrypted with a key from the Android Keystore. The app's data is left out of Android backups, so nothing is copied to a cloud account.</p>
+
+        <h2 id="phone-access">Phone access</h2>
+        <p>Phone access lets a paired phone use <em>this computer</em> as if it were one of your servers: run commands, open a terminal and manage files, with your user account's rights. It is off until you turn it on.</p>
+        <h3>Turn it on and pair</h3>
+        <ol>
+          <li>On the computer, click the phone button at the bottom of the server list (or Settings → <strong>Phone access</strong>) and tick <strong>Let my phones use this computer</strong>. On Windows, allow Hostdeck through the firewall when asked.</li>
+          <li>Click <strong>Pair a phone</strong>. A QR code appears; it is valid for five minutes and works once.</li>
+          <li>On the phone, tap <strong>+</strong> → <strong>Pair with a computer</strong> and scan it. The phone must be on the same network as the computer for this step.</li>
+          <li>The computer asks whether to allow the phone, showing its name and address. Choose <strong>Allow</strong>.</li>
+        </ol>
+        <p>Your computer now appears at the top of the phone's list under <strong>Your computers</strong>. The phone tries the local network first, so at home or in the office it connects directly.</p>
+        <h3 id="phone-anywhere">From anywhere</h3>
+        <p>To use the computer when the phone is elsewhere, choose one of your servers under <strong>Reach from anywhere through</strong>. Hostdeck keeps an SSH connection from the computer to that server and asks it to forward one port on its own <code>localhost</code> back to the computer, the same thing <code>ssh -R</code> does. The phone connects to the server, then through that port to your computer.</p>
+        <ul>
+          <li>Nothing is installed on the server and no port is opened to the internet. The server only needs SSH port forwarding, which is on by default.</li>
+          <li>Hostdeck adds each paired phone's key to <code>~/.ssh/authorized_keys</code> on the server, limited to that one tunnel: <code>restrict,port-forwarding,permitopen="127.0.0.1:&lt;port&gt;"</code>. With that key the phone cannot open a shell or run anything on the server. The file is backed up once as <code>authorized_keys.before-hostdeck</code>, and Hostdeck only ever changes its own lines.</li>
+          <li>Choose a server you reach directly, not through a jump host, so the phone can reach it too.</li>
+        </ul>
+        <h3>Keep it available</h3>
+        <p>With phone access on, closing the window keeps Hostdeck running in the tray; quit it from the tray icon. Tick <strong>Open Hostdeck in the background when I sign in</strong> so it is there after a restart. The phone can only reach the computer while it is on and awake.</p>
+        <h3 id="phone-security">How it stays safe</h3>
+        <ul>
+          <li>Only phones you paired and allowed can sign in, each with its own Ed25519 key that never leaves the phone. Passwords are never accepted.</li>
+          <li>The QR code carries the computer's key fingerprint, so the phone checks it is talking to your computer before sending anything.</li>
+          <li>Copying servers to a phone asks for your permission on the computer every time, and is refused while Hostdeck is locked with a PIN.</li>
+          <li>Repeated failed sign-ins from one address are blocked for a minute.</li>
+          <li>The phone window shows each phone, when it was last used and from where. <strong>Remove</strong> ends its access at once and takes its key off the relay server. Forgetting your PIN also unpairs every phone.</li>
+          <li>Commands run as the user running Hostdeck, never with more rights. On Windows they run in PowerShell, or in Command Prompt if you choose it.</li>
+        </ul>
+
         <h2 id="shortcuts">Keyboard shortcuts</h2>
         <p>On a Mac, use <kbd>⌘</kbd> wherever this table says <kbd>Ctrl</kbd>.</p>
         <table>
@@ -291,6 +349,7 @@
         </table>
         <p>Settings → <strong>Show data folder</strong> opens it.</p>
         <p>Pages you open in the Browser tab keep their cookies and cache in the same folder, separately for each server.</p>
+        <p>With <a href="#phone-access">phone access</a> on, the same file also holds this computer's own phone-access key (encrypted like your passwords) and the list of paired phones with their public keys.</p>
         <h3>How secrets are protected</h3>
         <p>Saved passwords, pasted private keys and passphrases are encrypted before they are written, using the macOS Keychain, Windows DPAPI, or the Linux secret service (GNOME Keyring or KWallet). Key files you choose with Browse are never copied; only their path is saved. Settings shows which secret storage is in use.</p>
         <div class="callout warn"><p>On Linux without a keyring, saved passwords can only be lightly obscured, and Hostdeck warns you in the server form. On those systems, prefer an SSH key, the SSH agent, or “Ask for the password every time”.</p></div>
@@ -302,7 +361,7 @@
           <li>While locked, the window hides everything and Hostdeck's background process refuses every request except unlocking. Connections, terminals and port forwards keep running, so long commands are not interrupted.</li>
           <li>After 5 wrong PINs you have to wait 30 seconds, and the wait doubles with each further miss, up to 5 minutes.</li>
         </ul>
-        <p>A forgotten PIN can't be recovered. <strong>Forgot your PIN?</strong> on the lock screen removes the lock, and to keep your servers safe it also deletes every saved secret: server passwords, pasted keys and passphrases, saved browser passwords and cookies, and command history. Your server list, snippets and settings stay, and key files on your computer are not touched.</p>
+        <p>A forgotten PIN can't be recovered. <strong>Forgot your PIN?</strong> on the lock screen removes the lock, and to keep your servers safe it also deletes every saved secret: server passwords, pasted keys and passphrases, saved browser passwords and cookies, and command history, and it unpairs every phone. Your server list, snippets and settings stay, and key files on your computer are not touched.</p>
         <h3>Moving to another computer</h3>
         <p>Settings → <strong>Export servers</strong> saves your servers and snippets to a JSON file. Passwords and keys are never included. On the other computer, use <strong>Import servers</strong>, then re-enter passwords or point to your key files.</p>
         <h3>Inside the app</h3>
@@ -315,6 +374,7 @@
           <li><strong>Keep connections open after running a command</strong>: the default for the Run tab's checkbox.</li>
           <li><strong>Ask before running commands that look destructive</strong>: on by default.</li>
           <li><strong>SSH agent path</strong>: a custom agent socket, a Windows named pipe, or <code>pageant</code>.</li>
+          <li><strong>Phone access</strong>: opens the phone access window; see <a href="#phone-access">Phone access</a>.</li>
           <li><strong>Trusted host keys</strong>: every remembered fingerprint, with Forget.</li>
           <li><strong>App lock</strong>: set, change or remove the PIN, when to lock automatically, and whether to lock when the computer sleeps. See <a href="#lock">Lock with a PIN</a>.</li>
           <li><strong>Saved browser passwords</strong>: every login saved in the Browser tab, by server and site, with Delete.</li>
@@ -342,6 +402,14 @@
         <p>The server's SSH configuration turns off forwarding. Set <code>AllowTcpForwarding yes</code> in <code>/etc/ssh/sshd_config</code> and restart SSH with <code>sudo systemctl restart ssh</code> (or <code>sshd</code>).</p>
         <h3>Cannot save a file</h3>
         <p>You are probably editing a file your user cannot write, such as one in <code>/etc</code>. Use the Terminal with <code>sudo</code>, or adjust the file's owner or permissions.</p>
+        <h3>The phone cannot find the computer</h3>
+        <ul>
+          <li>For pairing, the phone and the computer must be on the same network. Guest Wi-Fi networks often keep devices apart; use the main network.</li>
+          <li>Check that phone access is on, and that a firewall on the computer allows Hostdeck (port 47022 by default). On Windows, allow it in Windows Defender Firewall for private networks.</li>
+          <li>Away from home, choose a server under <strong>From anywhere</strong> in Phone access, and keep the computer on and awake.</li>
+        </ul>
+        <h3>“From anywhere” shows an error</h3>
+        <p>Hostdeck could not keep the tunnel to that server. If the message mentions port forwarding, set <code>AllowTcpForwarding yes</code> in the server's <code>/etc/ssh/sshd_config</code> and restart SSH. If the server asks for a password every time, save the password or use a key, so Hostdeck can reconnect on its own.</p>
         <h3>Still stuck?</h3>
         <p>Open an issue on <a href="https://github.com/ramiatoui/hostdeck/issues">GitHub</a> with your operating system, the Hostdeck version (shown in Settings) and the exact error message. Never paste passwords or private keys.</p>
 

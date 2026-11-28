@@ -31,7 +31,7 @@
   <main id="main">
     <div class="wrap hero">
       <h1>Save your servers. Pick one. Run.</h1>
-      <p class="lede">Hostdeck is a desktop SSH manager for Linux, Windows and macOS. Keep every server you reach over SSH in one list, then run commands, open a terminal, upload or edit files, and open web tools that only the server can reach. Your connections and keys never leave your computer.</p>
+      <p class="lede">Hostdeck is an SSH manager for Linux, Windows, macOS and Android. Keep every server you reach over SSH in one list, then run commands, open a terminal, upload or edit files, and open web tools that only the server can reach. On your phone, it can also use your own computer. Your connections and keys never leave your devices.</p>
       <div class="cta">
         <a class="btn primary" id="cta-download" href="#download">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></svg>
@@ -131,6 +131,20 @@
         </div>
         <img class="shot" src="assets/browser.webp" width="2560" height="1546" loading="lazy" alt="Hostdeck Browser tab showing a queue dashboard served from localhost:8080 on the web-1 server">
       </div>
+
+      <div class="feature" id="android">
+        <div class="feature-text">
+          <h3>Your servers and your own computer, on your phone</h3>
+          <p>The Android app has Run, Terminal and Files for every server. Pair it with Hostdeck on your computer by scanning a QR code, and your phone can run commands, open a terminal and edit files on the computer too: on the same Wi&#8209;Fi, or from anywhere through a server you already have.</p>
+          <ul>
+            <li>Copy your servers from the computer, keys included, in one step</li>
+            <li>A terminal with Esc, Tab, Ctrl and arrow keys above the keyboard</li>
+            <li>Each phone is approved on the computer and can be removed there</li>
+            <li>From anywhere without opening ports or installing anything on the server</li>
+          </ul>
+        </div>
+        <img class="phones" src="assets/phones.webp" width="1208" height="860" loading="lazy" alt="Hostdeck on Android: the server list, the Run tab for web-1 with results, and a terminal with a key bar">
+      </div>
     </section>
 
     <section class="wrap" aria-labelledby="logins">
@@ -167,7 +181,7 @@
     <section class="wrap" id="download" aria-labelledby="dl-title">
       <div class="section-head">
         <h2 id="dl-title">Download</h2>
-        <p>Version 0.1. Installers are built from the public source code on GitHub.</p>
+        <p>Version 0.5. Installers are built from the public source code on GitHub.</p>
       </div>
       <div class="downloads">
         <div class="dl" data-os="linux">
@@ -188,8 +202,14 @@
           <div class="files">.dmg · .zip · universal</div>
           <a class="btn" href="https://github.com/ramiatoui/hostdeck/releases/latest">Download for macOS</a>
         </div>
+        <div class="dl" data-os="android">
+          <h3>Android</h3>
+          <p>The phone app, Android 7 or later. Install the APK from the release page; Android asks you to allow installing from your browser once.</p>
+          <div class="files">.apk · arm64 (most phones) and arm</div>
+          <a class="btn" href="https://github.com/ramiatoui/hostdeck/releases/latest">Download for Android</a>
+        </div>
       </div>
-      <p class="muted" style="margin-top:20px;font-size:15px">First launch on macOS or Windows may show a warning because the app is not code-signed yet. The <a href="docs/#install">install guide</a> explains how to open it.</p>
+      <p class="muted" style="margin-top:20px;font-size:15px">First launch on macOS or Windows may show a warning because the app is not code-signed yet. The <a href="docs/#install">install guide</a> explains how to open it, and how to <a href="docs/#android">install the Android app</a>.</p>
     </section>
   </main>
 

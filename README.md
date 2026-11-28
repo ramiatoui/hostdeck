@@ -1,8 +1,8 @@
 # Hostdeck
 
-A local-first SSH server manager for Linux, Windows and macOS.
+A local-first SSH server manager for Linux, Windows, macOS and Android.
 
-Save your servers once, then pick one, type a command and hit **Run**. Keep the connection open for longer sessions, open a full terminal, browse, search, upload and edit files over SFTP, or open web tools that only the server can reach. Everything stays on your computer: no account, no cloud sync, no telemetry.
+Save your servers once, then pick one, type a command and hit **Run**. Keep the connection open for longer sessions, open a full terminal, browse, search, upload and edit files over SFTP, or open web tools that only the server can reach. On Android, use your servers and your own computer from your phone. Everything stays on your devices: no account, no cloud sync, no telemetry.
 
 ![Hostdeck running commands on a server](site/assets/run.webp)
 
@@ -16,6 +16,8 @@ Save your servers once, then pick one, type a command and hit **Run**. Keep the 
 - **Browser**: open web pages through the server's SSH connection, so `localhost:8080` is the server's localhost. Admin tools kept off the internet (phpMyAdmin, pgAdmin, dashboards) open directly; listening ports are suggested.
 - **Saved browser logins**: offers to save what you sign in with, then fills it from the key button next to the address bar. Encrypted, per server and site. Focus mode and full screen give the page the whole window.
 - **App lock**: optional PIN, auto-lock after idle time or when the computer sleeps, Ctrl+Shift+L to lock now.
+- **Android app**: your servers on your phone with Run, Terminal (with a key bar for Esc, Tab, Ctrl and arrows) and Files. Copy servers from the computer, keys included, in one step. See [mobile/](mobile/).
+- **Phone access**: pair the Android app with a QR code and use this computer from the phone: commands, terminal and files. Works on the same network, or from anywhere through one of your own servers (a restricted reverse tunnel, nothing installed there). Off by default; each phone is approved on the computer.
 - **Files**: SFTP browser with drag-and-drop upload, folder download, rename, permissions, delete, search in the folder or all subfolders, and an editor with syntax highlighting that won't overwrite changes made on the server without asking.
 - **Every common login**: password (saved encrypted or asked each time), private key file or pasted key with passphrase, SSH agent / Pageant, keyboard-interactive 2FA, jump hosts, and legacy algorithms for old devices.
 - **Host key verification**: trust on first use, with a clear warning if a key changes.
@@ -43,16 +45,19 @@ Project layout:
 | Path | Contents |
 | --- | --- |
 | `src/main/ssh.js` | SSH engine: connections, auth, jump hosts, host keys, exec, shells, SFTP |
+| `src/main/agent/` | Phone access: SSH server for paired phones, SFTP on local disk, relay tunnel |
 | `src/main/store.js` | Local store and secret encryption |
 | `src/main/main.js` | Electron main process and IPC |
 | `src/preload.js` | The narrow bridge exposed to the UI |
 | `src/renderer/` | UI (plain DOM, xterm.js, CodeMirror) |
 | `test/` | Tests and the test SSH server |
+| `mobile/` | Android app (Flutter); see [mobile/README.md](mobile/README.md) |
+| `scripts/phone-harness.js` | Runs the phone agent headless for the Android app's live tests |
 | `site/` | Static website and documentation |
 
 ## Releases
 
-Open **Actions → Release → Run workflow** (it tags `v` + the version in `package.json`), or push a version tag such as `v0.1.0`. GitHub Actions then builds AppImage and .deb (x64, arm64), a Windows installer and portable .exe, and a universal macOS .dmg and .zip, then publishes them with checksums as a GitHub release. Builds are not code-signed yet.
+Open **Actions → Release → Run workflow** (it tags `v` + the version in `package.json`), or push a version tag such as `v0.1.0`. GitHub Actions then builds AppImage and .deb (x64, arm64), a Windows installer and portable .exe, and a universal macOS .dmg and .zip, plus the Android APKs (arm64 and arm), then publishes them with checksums as a GitHub release. Desktop builds are not code-signed yet; the APKs are signed with the key in the repository secrets ([how to set it up](mobile/README.md#release-signing)).
 
 ## Website
 
