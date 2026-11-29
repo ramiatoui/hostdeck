@@ -14,6 +14,7 @@
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const { Server, utils } = require('ssh2');
 const { serveSftp } = require('./sftp-server');
@@ -445,7 +446,7 @@ class PhoneAgent extends EventEmitter {
       this.emit('device', { event: 'connected', name: entry.device.name, address });
       this.emit('status', this.status());
       client.on('session', (accept) => this._session(accept(), entry));
-      client.on('tcpip', (accept, reject) => reject());
+      client.on('tcpip', (accept, reject, info) => this._forward(accept, reject, info));
       client.on('request', (accept, reject) => reject && reject());
     });
   }
@@ -503,6 +504,33 @@ class PhoneAgent extends EventEmitter {
     }
     entry.device = device;
     return ctx.accept();
+  }
+
+  /**
+   * A paired phone opens a connection from this computer (like `ssh -J`):
+   * how the phone reaches Vagrant machines and other hosts only this
+   * computer can reach. The phone can already run any command here, so this
+   * gives it nothing new.
+   */
+  _forward(accept, reject, info) {
+    const sock = net.connect({ host: info.destIP, port: info.destPort });
+    let open = false;
+    sock.setTimeout(15000, () => { if (!open) sock.destroy(new Error('timeout')); });
+    sock.once('error', () => { if (!open) reject(); });
+    sock.once('connect', () => {
+      open = true;
+      sock.setTimeout(0);
+      sock.setNoDelay(true);
+      const channel = accept();
+      if (!channel) {
+        sock.destroy();
+        return;
+      }
+      channel.pipe(sock).pipe(channel);
+      channel.on('close', () => sock.destroy());
+      sock.on('close', () => channel.destroy());
+      sock.on('error', () => channel.destroy());
+    });
   }
 
   _session(session, entry) {

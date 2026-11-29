@@ -140,19 +140,32 @@ class Connector {
 
   // ---- servers -------------------------------------------------------------
 
+  /// Connect to a server. Its jump host can be another server or a paired
+  /// computer ([computerLookup] and [phoneKey] are needed for that).
   Future<Connection> connectServer(
     Server s, {
     required Future<ServerSecrets> Function(String id) secretsFor,
     required Server? Function(String id) lookup,
+    Computer? Function(String id)? computerLookup,
+    Future<SSHKeyPair> Function()? phoneKey,
     List<String> chain = const [],
   }) async {
     if (chain.length > 5 || chain.contains(s.id)) throw const ConnectError('The jump host chain loops or is too long.');
     final hops = <SSHClient>[];
     SSHSocket socket;
     if (s.jumpId.isNotEmpty) {
-      final jump = lookup(s.jumpId);
-      if (jump == null) throw ConnectError('The jump host of ${s.name} no longer exists. Edit the server.');
-      final jc = await connectServer(jump, secretsFor: secretsFor, lookup: lookup, chain: [...chain, s.id]);
+      final Connection jc;
+      final String jumpName;
+      final computer = computerLookup?.call(s.jumpId);
+      if (computer != null && phoneKey != null) {
+        jumpName = computer.name;
+        jc = await connectComputer(computer, await phoneKey());
+      } else {
+        final jump = lookup(s.jumpId);
+        if (jump == null) throw ConnectError('The jump host of ${s.name} no longer exists. Edit the server.');
+        jumpName = jump.name;
+        jc = await connectServer(jump, secretsFor: secretsFor, lookup: lookup, computerLookup: computerLookup, phoneKey: phoneKey, chain: [...chain, s.id]);
+      }
       hops
         ..addAll(jc.hops)
         ..add(jc.client);
@@ -162,7 +175,9 @@ class Connector {
         for (final h in hops.reversed) {
           h.close();
         }
-        throw ConnectError('${jump.name} could not reach ${s.host}:${s.port}.');
+        throw ConnectError(computer != null
+            ? '$jumpName could not reach ${s.host}:${s.port}. If this is a Vagrant machine, start it there with vagrant up.'
+            : '$jumpName could not reach ${s.host}:${s.port}.');
       }
     } else {
       try {

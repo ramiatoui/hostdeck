@@ -518,10 +518,10 @@ function renderMain() {
         ? [h('h2', null, 'Pick a server'), h('p', null, 'Choose one from the list to run commands, open a terminal or edit files.')]
         : [
           h('h2', null, 'Add your first server'),
-          h('p', null, 'Hostdeck keeps your servers on this computer. Add one by hand, or import the hosts you already have in your SSH config.'),
+          h('p', null, 'Hostdeck keeps your servers on this computer. Add one by hand, or import the hosts from your SSH config and your Vagrant machines.'),
           h('div', { class: 'actions' },
             h('button', { class: 'btn primary', onclick: () => editServer() }, 'Add server'),
-            h('button', { class: 'btn', onclick: importSshConfig }, 'Import from SSH config')),
+            h('button', { class: 'btn', onclick: () => importServers('ssh') }, 'Import servers')),
         ])));
     placeBrowsers();
     return;
@@ -2095,43 +2095,105 @@ async function editServer(existing) {
 }
 
 // ---------------------------------------------------------------------------
-// Import from ~/.ssh/config
+// Import servers: from ~/.ssh/config, or Vagrant machines on this computer
 
-async function importSshConfig() {
-  let res;
-  try { res = await api.call('sshconfig:read'); } catch (err) { showError(err, 'Could not read SSH config'); return; }
-  if (!res.hosts.length) {
-    await confirmDialog({ title: 'No hosts found', desc: `There are no Host entries in ${res.file}.`, confirm: 'OK' });
-    return;
-  }
-  const existing = new Set(state.servers.map((s) => `${s.host}:${s.port}:${s.username}`));
-  const checks = res.hosts.map((hst) => {
-    const dup = existing.has(`${hst.host}:${hst.port}:${hst.username || 'root'}`);
-    return { hst, box: h('input', { type: 'checkbox', checked: !dup }), dup };
-  });
+const IMPORT_SOURCES = [
+  { id: 'ssh', label: 'SSH config' },
+  { id: 'vagrant', label: 'Vagrant' },
+];
+
+async function importServers(source = 'ssh') {
+  let current = source;
+  let checks = [];
+  let loading = false;
+  const body = h('div', { class: 'import' });
+  const tabs = h('div', { class: 'seg', role: 'tablist' });
+  const importBtn = h('button', { class: 'btn primary' }, 'Import selected');
   let m;
-  m = openModal({
-    title: 'Import from SSH config',
-    desc: `Found ${res.hosts.length} host${res.hosts.length === 1 ? '' : 's'} in ${res.file}. Keys stay where they are; only their paths are saved.`,
-    wide: true,
-    body: h('div', { class: 'list-box' }, checks.map(({ hst, box, dup }) => h('label', null, box,
-      h('span', { class: 'grow' }, h('strong', null, hst.alias), '  ', h('span', { class: 'mono muted', style: { fontSize: '12px' } }, `${hst.username ? `${hst.username}@` : ''}${hst.host}:${hst.port}${hst.proxyJump ? ` via ${hst.proxyJump}` : ''}`)),
-      dup ? h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Already added') : null))),
-    foot: [
-      h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
-      h('button', { class: 'btn primary', onclick: async () => {
-        const picked = checks.filter((c) => c.box.checked).map((c) => ({ ...c.hst, username: c.hst.username || 'root' }));
-        if (!picked.length) { m.close(); return; }
-        try {
-          const n = await api.call('sshconfig:import', picked);
-          m.close();
-          await refreshServers();
-          toast(`Imported ${n} server${n === 1 ? '' : 's'}.`);
-          if (!state.selected && state.servers[0]) select(state.servers[0].id);
-        } catch (err) { showError(err, 'Import failed'); }
-      } }, 'Import selected'),
-    ],
+
+  const existing = () => new Set(state.servers.map((s) => `${s.host}:${s.port}:${s.username}`));
+  const row = (item, label, detail, note) => {
+    const dup = existing().has(`${item.host}:${item.port}:${item.username || 'root'}`);
+    const box = h('input', { type: 'checkbox', checked: !dup });
+    checks.push({ item, box });
+    return h('label', null, box,
+      h('span', { class: 'grow' }, h('strong', null, label), '  ', h('span', { class: 'mono muted', style: { fontSize: '12px' } }, detail),
+        note ? h('span', { class: 'muted', style: { display: 'block', fontSize: '12px' } }, note) : null),
+      dup ? h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Already added') : null);
+  };
+
+  const drawTabs = () => {
+    tabs.textContent = '';
+    for (const s of IMPORT_SOURCES) {
+      tabs.append(h('button', { class: `seg-btn${s.id === current ? ' on' : ''}`, role: 'tab', 'aria-selected': String(s.id === current), onclick: () => { if (current !== s.id) { current = s.id; load(); } } }, s.label));
+    }
+  };
+
+  async function load() {
+    drawTabs();
+    checks = [];
+    body.textContent = '';
+    loading = true;
+    importBtn.disabled = true;
+    if (current === 'ssh') {
+      let res;
+      try { res = await api.call('sshconfig:read'); } catch (err) { body.append(h('p', { class: 'relay-state bad' }, `Could not read your SSH config: ${err.message}`)); return; }
+      if (current !== 'ssh') return;
+      if (!res.hosts.length) {
+        body.append(h('p', { class: 'muted' }, `There are no Host entries in ${res.file}.`));
+      } else {
+        body.append(
+          h('p', { class: 'muted', style: { margin: '0 0 10px', fontSize: '13px' } }, `Found ${res.hosts.length} host${res.hosts.length === 1 ? '' : 's'} in ${res.file}. Keys stay where they are; only their paths are saved.`),
+          h('div', { class: 'list-box' }, res.hosts.map((hst) => row({ ...hst, name: hst.alias, username: hst.username || 'root' }, hst.alias,
+            `${hst.username ? `${hst.username}@` : ''}${hst.host}:${hst.port}${hst.proxyJump ? ` via ${hst.proxyJump}` : ''}`))));
+      }
+    } else {
+      body.append(h('p', { class: 'muted', style: { fontSize: '13px' } }, 'Looking for Vagrant machines… running machines are asked for their exact address and key, which takes a few seconds each.'));
+      let res;
+      try { res = await api.call('vagrant:find'); } catch (err) { body.textContent = ''; body.append(h('p', { class: 'relay-state bad' }, err.message)); return; }
+      if (current !== 'vagrant') return;
+      body.textContent = '';
+      if (!res.machines.length) {
+        body.append(h('p', { class: 'muted' }, `No Vagrant machines found. Hostdeck reads Vagrant's machine list in ${res.home}; machines appear there after their first vagrant up.`));
+      } else {
+        body.append(
+          h('p', { class: 'muted', style: { margin: '0 0 10px', fontSize: '13px' } },
+            `Found ${res.machines.length} machine${res.machines.length === 1 ? '' : 's'}. They are added to the Vagrant group with the key Vagrant uses for them.`,
+            res.cliMissing ? ' The vagrant command was not found, so addresses are the usual 127.0.0.1:2222; edit a server if its port differs.' : ''),
+          h('div', { class: 'list-box' }, res.machines.map((v) => {
+            const notes = [];
+            if (v.box) notes.push(v.box);
+            if (v.state) notes.push(v.state === 'running' ? 'running' : `${v.state.replace(/_/g, ' ')}: start it with vagrant up`);
+            if (!v.exact && v.state === 'running') notes.push('port guessed');
+            if (!v.keyPath) notes.push('no key found: add one after importing');
+            return row({ ...v, alias: v.name, group: 'Vagrant', proxyJump: '' }, v.name, `${v.username}@${v.host}:${v.port}`, notes.join(' · '));
+          })));
+      }
+    }
+    loading = false;
+    importBtn.disabled = !checks.length;
+  }
+
+  importBtn.addEventListener('click', async () => {
+    if (loading) return;
+    const picked = checks.filter((c) => c.box.checked).map((c) => c.item);
+    if (!picked.length) { m.close(); return; }
+    try {
+      const n = await api.call('sshconfig:import', picked);
+      m.close();
+      await refreshServers();
+      toast(`Imported ${n} server${n === 1 ? '' : 's'}.`);
+      if (!state.selected && state.servers[0]) select(state.servers[0].id);
+    } catch (err) { showError(err, 'Import failed'); }
   });
+
+  m = openModal({
+    title: 'Import servers',
+    wide: true,
+    body: h('div', null, tabs, body),
+    foot: [h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'), importBtn],
+  });
+  load();
 }
 
 // ---------------------------------------------------------------------------
@@ -2516,7 +2578,7 @@ async function updatePhoneButton() {
 // global wiring
 
 document.getElementById('add-server').addEventListener('click', () => editServer());
-document.getElementById('open-import').addEventListener('click', importSshConfig);
+document.getElementById('open-import').addEventListener('click', () => importServers('ssh'));
 document.getElementById('open-settings').addEventListener('click', openSettings);
 document.getElementById('lock-app').addEventListener('click', lockFromUi);
 document.getElementById('open-phone').addEventListener('click', () => openPhoneAccess());
@@ -2648,7 +2710,8 @@ api.on('menu', (action) => {
   if (action === 'lock-setup') { modalStack.forEach((m) => m.close()); lockFromUi(); return; }
   if (modalStack.length) return;
   if (action === 'add-server') editServer();
-  else if (action === 'import-ssh-config') importSshConfig();
+  else if (action === 'import-ssh-config') importServers('ssh');
+  else if (action === 'import-vagrant') importServers('vagrant');
   else if (action === 'settings') openSettings();
 });
 

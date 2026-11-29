@@ -72,6 +72,13 @@ class MemorySecretBackend implements SecretBackend {
   Future<void> delete(String key) async => values.remove(key);
 }
 
+/// Addresses that mean "this machine": from the phone they must go through
+/// the computer the server was copied from.
+bool isLoopback(String host) {
+  final h = host.trim().toLowerCase();
+  return h == 'localhost' || h == '::1' || h == '[::1]' || h.startsWith('127.');
+}
+
 String newId() {
   final r = Random.secure();
   return List.generate(8, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
@@ -212,13 +219,16 @@ class AppStore extends ChangeNotifier implements HostKeyStore {
   }
 
   /// Add servers copied from a computer (`hostdeck:servers`). Servers with the
-  /// same id are updated. Returns how many were added and updated.
-  Future<({int added, int updated})> importFromComputer(Map<String, dynamic> payload) async {
+  /// same id are updated. Servers on the computer itself (127.0.0.1, such as
+  /// Vagrant machines) are reached through [viaComputerId]. Returns how many
+  /// were added and updated.
+  Future<({int added, int updated})> importFromComputer(Map<String, dynamic> payload, {String? viaComputerId}) async {
     var added = 0;
     var updated = 0;
     for (final raw in ((payload['servers'] as List?) ?? const [])) {
       final j = (raw as Map).cast<String, dynamic>();
       final s = Server.fromJson(j);
+      if (viaComputerId != null && s.jumpId.isEmpty && isLoopback(s.host)) s.jumpId = viaComputerId;
       final exists = server(s.id) != null;
       final i = servers.indexWhere((x) => x.id == s.id);
       if (i >= 0) {
@@ -273,6 +283,9 @@ class AppStore extends ChangeNotifier implements HostKeyStore {
 
   Future<void> forgetComputer(String id) async {
     computers.removeWhere((c) => c.id == id);
+    for (final s in servers) {
+      if (s.jumpId == id) s.jumpId = '';
+    }
     history.remove(id);
     await save();
   }

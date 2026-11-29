@@ -32,7 +32,7 @@
         <a href="#auth">Sign-in methods</a>
         <a href="#jump">Jump hosts</a>
         <a href="#host-keys">Host keys</a>
-        <a href="#import">Import from SSH config</a>
+        <a href="#import">Import servers</a>
         <p>Working on a server</p>
         <a href="#run">Run commands</a>
         <a href="#health">Server health</a>
@@ -146,9 +146,15 @@
         <div class="callout warn"><p>If a server's key changes, Hostdeck stops and shows both fingerprints. That is expected after reinstalling a server or reusing an IP address for a new machine. If you did not expect it, cancel: someone could be intercepting the connection.</p></div>
         <p>Trusted keys are listed in <a href="#settings">Settings</a>, where you can forget one.</p>
 
-        <h2 id="import">Import from SSH config</h2>
-        <p>If you already use <code>ssh</code> in a terminal, choose <strong>Import from SSH config</strong> at the bottom of the server list. Hostdeck reads <code>~/.ssh/config</code>, lists every host, and marks ones you have already added. It picks up <code>HostName</code>, <code>User</code>, <code>Port</code>, <code>IdentityFile</code> and <code>ProxyJump</code>, following the same “first value wins” rules as OpenSSH, including defaults from <code>Host *</code>.</p>
+        <h2 id="import">Import servers</h2>
+        <p>Choose <strong>Import servers</strong> at the bottom of the server list. It has two sources.</p>
+        <h3>SSH config</h3>
+        <p>If you already use <code>ssh</code> in a terminal, choose the <strong>SSH config</strong> tab. Hostdeck reads <code>~/.ssh/config</code>, lists every host, and marks ones you have already added. It picks up <code>HostName</code>, <code>User</code>, <code>Port</code>, <code>IdentityFile</code> and <code>ProxyJump</code>, following the same “first value wins” rules as OpenSSH, including defaults from <code>Host *</code>.</p>
         <p>Hosts with a key file are set to Private key; the others use the SSH agent. <code>Match</code> blocks and <code>Include</code> lines are skipped, and only the first hop of a multi-hop <code>ProxyJump</code> is linked.</p>
+
+        <h3 id="vagrant">Vagrant</h3>
+        <p>The <strong>Vagrant</strong> tab lists every machine Vagrant manages on this computer, from its machine list in <code>~/.vagrant.d</code> (or <code>VAGRANT_HOME</code>). For each running machine Hostdeck asks <code>vagrant ssh-config</code> for its exact port, user and key, so machines on 2200, 2201 and so on are right. Stopped machines get the usual <code>127.0.0.1:2222</code>, user <code>vagrant</code> and the machine's own key; start them with <code>vagrant up</code> before connecting. They are added to a <strong>Vagrant</strong> group, and the key stays where Vagrant keeps it.</p>
+        <p>Vagrant machines only answer on this computer. To use them from the Android app, <a href="#phone-access">pair your phone</a> and copy your servers: the phone reaches them through this computer automatically.</p>
 
         <h2 id="run">Run commands</h2>
         <p>Select a server, type a command and press <strong>Run</strong> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. Commands can span several lines and use pipes, <code>&amp;&amp;</code> and anything else your shell understands. Each result shows:</p>
@@ -266,8 +272,8 @@
         <p>The app needs Android 7 or later. It asks for the camera only when you scan a pairing code.</p>
         <h3>Get your servers onto the phone</h3>
         <ul>
-          <li><strong>Copy them from your computer</strong>: pair the phone (below), then choose <strong>Copy my servers from this computer</strong>. Your computer asks you to allow it, then sends the servers with their saved passwords, keys and trusted host keys. Key files on the computer are sent as their contents, so the phone can use them on its own.</li>
-          <li><strong>Add one by hand</strong>: tap <strong>+</strong> → <strong>Add a server</strong>. Password, private key (pasted or loaded from a file) and 2FA prompts work like on the desktop, and so do jump hosts.</li>
+          <li><strong>Copy them from your computer</strong>: pair the phone (below), then choose <strong>Copy my servers from this computer</strong>. Your computer asks you to allow it, then sends the servers with their saved passwords, keys and trusted host keys. Key files on the computer are sent as their contents, so the phone can use them on its own. Servers at <code>127.0.0.1</code> on the computer, such as <a href="#vagrant">Vagrant machines</a>, are set to go through the computer.</li>
+          <li><strong>Add one by hand</strong>: tap <strong>+</strong> → <strong>Add a server</strong>. Password, private key (pasted or loaded from a file) and 2FA prompts work like on the desktop, and so do jump hosts. Under More options → Jump host you can also pick <strong>Your computer</strong>, for virtual machines and other hosts only the computer can reach.</li>
         </ul>
         <h3>On the phone</h3>
         <ul>
@@ -304,6 +310,7 @@
           <li>Copying servers to a phone asks for your permission on the computer every time, and is refused while Hostdeck is locked with a PIN.</li>
           <li>Repeated failed sign-ins from one address are blocked for a minute.</li>
           <li>The phone window shows each phone, when it was last used and from where. <strong>Remove</strong> ends its access at once and takes its key off the relay server. Forgetting your PIN also unpairs every phone.</li>
+          <li>A paired phone can also open connections from the computer, like a jump host. That is how it reaches Vagrant machines; it can already run any command there, so this adds nothing.</li>
           <li>Commands run as the user running Hostdeck, never with more rights. On Windows they run in PowerShell, or in Command Prompt if you choose it.</li>
         </ul>
 

@@ -17,6 +17,7 @@ Save your servers once, then pick one, type a command and hit **Run**. Keep the 
 - **Saved browser logins**: offers to save what you sign in with, then fills it from the key button next to the address bar. Encrypted, per server and site. Focus mode and full screen give the page the whole window.
 - **App lock**: optional PIN, auto-lock after idle time or when the computer sleeps, Ctrl+Shift+L to lock now.
 - **Android app**: your servers on your phone with Run, Terminal (with a key bar for Esc, Tab, Ctrl and arrows) and Files. Copy servers from the computer, keys included, in one step. See [mobile/](mobile/).
+- **Import** hosts from `~/.ssh/config` and Vagrant machines (exact port, user and key from `vagrant ssh-config`).
 - **Phone access**: pair the Android app with a QR code and use this computer from the phone: commands, terminal and files. Works on the same network, or from anywhere through one of your own servers (a restricted reverse tunnel, nothing installed there). Off by default; each phone is approved on the computer.
 - **Files**: SFTP browser with drag-and-drop upload, folder download, rename, permissions, delete, search in the folder or all subfolders, and an editor with syntax highlighting that won't overwrite changes made on the server without asking.
 - **Every common login**: password (saved encrypted or asked each time), private key file or pasted key with passphrase, SSH agent / Pageant, keyboard-interactive 2FA, jump hosts, and legacy algorithms for old devices.

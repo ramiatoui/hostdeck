@@ -7,6 +7,7 @@ Hostdeck is a local-first SSH server manager for Linux, Windows, macOS and Andro
 - Copy your servers from the computer to the phone in one step, with their saved passwords and keys (asks for permission on the computer each time).
 - Hostdeck can keep running in the tray when its window is closed, and open at login, so the phone can reach the computer.
 - Faster file browsing and terminals: SSH connections no longer wait up to 40 ms on every round trip.
+- Import Vagrant machines (Import servers → Vagrant) with their exact port, user and key. On the phone they work through the paired computer.
 - Linux arm64 builds are made on arm64 machines.
 
 ## Changes in 0.4.0

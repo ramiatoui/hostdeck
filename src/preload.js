@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Returns the {ok, value, error} envelope as plain data: Error objects lose
 // their extra fields (like code) when crossing the context bridge.
-const CHANNEL = /^(app|servers|sshconfig|hosts|history|snippets|settings|data|dialog|ssh|exec|shell|sftp|browser|lock|logins|agent):[a-zA-Z]+$/;
+const CHANNEL = /^(app|servers|sshconfig|hosts|history|snippets|settings|data|dialog|ssh|exec|shell|sftp|browser|lock|logins|agent|vagrant):[a-zA-Z]+$/;
 const invoke = (channel, ...args) => {
   if (!CHANNEL.test(channel)) return Promise.resolve({ ok: false, error: { message: `Unknown channel ${channel}`, code: null } });
   return ipcRenderer.invoke(channel, ...args);

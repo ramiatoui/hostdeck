@@ -111,8 +111,12 @@ void main() {
 
     // Copy servers (approved by the harness), with secrets and host keys.
     final copied = await runJson(lan.client, 'hostdeck:servers');
-    final result = await store.importFromComputer(copied);
-    expect(result.added, 2);
+    final result = await store.importFromComputer(copied, viaComputerId: computer.id);
+    expect(result.added, 3);
+    final vagrant = store.servers.firstWhere((s) => s.name == 'webapp');
+    expect(vagrant.group, 'Vagrant');
+    expect(vagrant.jumpId, computer.id, reason: '127.0.0.1 on the computer is reached through the computer');
+    expect((await store.secretsFor(vagrant.id)).keyText, contains('PRIVATE KEY'), reason: 'key file contents are copied');
     final relayServer = store.servers.firstWhere((s) => s.name == 'relay');
     expect((await store.secretsFor(relayServer.id)).password, 'relay-pass');
     expect(store.knownHost(relayServer.host, relayServer.port), isNotNull);
@@ -130,10 +134,23 @@ void main() {
     viaRelay.close();
 
     // A copied server connects with its copied password and trusted key.
-    final server = await connector.connectServer(relayServer, secretsFor: store.secretsFor, lookup: store.server);
+    final server = await connector.connectServer(relayServer, secretsFor: store.secretsFor, lookup: store.server, computerLookup: store.computer, phoneKey: store.phoneKey);
     expect((await run(server.client, 'echo server')).out.trim(), 'server');
+    expect(server.hops, hasLength(1), reason: 'through the computer');
     server.close();
     expect(prompter.asked, isEmpty, reason: 'host keys came from the computer and the pairing code');
+
+    // The Vagrant machine: through the computer, with its copied key.
+    final box = await connector.connectServer(vagrant, secretsFor: store.secretsFor, lookup: store.server, computerLookup: store.computer, phoneKey: store.phoneKey);
+    expect((await run(box.client, 'echo inside the vm')).out.trim(), 'inside the vm');
+    box.close();
+
+    // Without the computer it cannot be reached; the message says why.
+    final stopped = Server.fromJson({...vagrant.toJson(), 'port': 1});
+    await expectLater(
+      connector.connectServer(stopped, secretsFor: store.secretsFor, lookup: store.server, computerLookup: store.computer, phoneKey: store.phoneKey),
+      throwsA(predicate((e) => e is ConnectError && e.message.contains('vagrant up'))),
+    );
 
     // A wrong pinned key is refused.
     final impostor = Computer.fromJson({...computer.toJson(), 'hostKey': 'SHA256:not-the-right-key'});

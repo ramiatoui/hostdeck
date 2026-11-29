@@ -295,10 +295,12 @@ class _ServerFormState extends State<ServerForm> {
             if (_showAdvanced) ...[
               gap,
               DropdownButtonFormField<String>(
-                initialValue: jumps.any((s) => s.id == _jumpId) ? _jumpId : '',
-                decoration: fieldDecoration(context, 'Jump host', helper: 'Reach this server through another one (like ProxyJump).'),
+                initialValue: jumps.any((s) => s.id == _jumpId) || store.computers.any((c) => c.id == _jumpId) ? _jumpId : '',
+                decoration: fieldDecoration(context, 'Jump host',
+                    helper: 'Reach this server through another one (like ProxyJump), or through your computer for Vagrant machines and hosts only it can reach.'),
                 items: [
                   const DropdownMenuItem(value: '', child: Text('None: connect directly')),
+                  for (final c in store.computers) DropdownMenuItem(value: c.id, child: Text('Your computer: ${c.name}', overflow: TextOverflow.ellipsis)),
                   for (final s in jumps) DropdownMenuItem(value: s.id, child: Text(s.name, overflow: TextOverflow.ellipsis)),
                 ],
                 onChanged: (v) => setState(() => _jumpId = v ?? ''),

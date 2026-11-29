@@ -130,6 +130,7 @@ void main() {
         ],
       });
       expect(r.added, 2);
+      expect(store.server('s1')!.jumpId, '', reason: 'no computer given');
       expect(files.text, isNot(contains('s3cret')));
       expect(files.text, isNot(contains('PRIVATE KEY')));
       expect((await store.secretsFor('s1')).password, 's3cret');
@@ -150,6 +151,27 @@ void main() {
       await again.deleteServer('s1');
       expect(secrets.values.containsKey('server.s1'), isFalse);
       expect(again.server('s2')!.jumpId, '');
+    });
+
+    test('servers on the computer itself go through the computer', () async {
+      final store = AppStore(files: MemoryFileBackend(), secrets: MemorySecretBackend());
+      await store.importFromComputer({
+        'servers': [
+          {'id': 'v1', 'name': 'webapp', 'group': 'Vagrant', 'host': '127.0.0.1', 'port': 2222, 'username': 'vagrant', 'auth': 'key'},
+          {'id': 'v2', 'name': 'local', 'host': 'localhost', 'port': 2200, 'username': 'vagrant', 'auth': 'key'},
+          {'id': 'n1', 'name': 'nas', 'host': '192.168.1.50', 'auth': 'password'},
+          {'id': 'j1', 'name': 'behind', 'host': '127.0.0.1', 'port': 2201, 'auth': 'password', 'jumpId': 'n1'},
+        ],
+      }, viaComputerId: 'pc');
+      expect(store.server('v1')!.jumpId, 'pc');
+      expect(store.server('v2')!.jumpId, 'pc');
+      expect(store.server('n1')!.jumpId, '');
+      expect(store.server('j1')!.jumpId, 'n1', reason: 'an existing jump host is kept');
+      expect(isLoopback('127.0.1.1'), isTrue);
+      expect(isLoopback('10.0.0.1'), isFalse);
+      store.computers.add(Computer(id: 'pc', name: 'laptop', hostKey: 'SHA256:x', addresses: const [], port: 1));
+      await store.forgetComputer('pc');
+      expect(store.server('v1')!.jumpId, '');
     });
 
     test('the phone key is created once and kept', () async {

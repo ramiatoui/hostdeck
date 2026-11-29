@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const { PhoneAgent } = require('../src/main/agent');
 const { SshManager } = require('../src/main/ssh');
-const { makeStore, tempDir } = require('../test/helpers/env');
+const { makeStore, tempDir, generateKeys } = require('../test/helpers/env');
 const { startServer } = require('../test/helpers/fake-server');
 
 (async () => {
@@ -25,6 +25,13 @@ const { startServer } = require('../test/helpers/fake-server');
   const relayRoot = tempDir('hostdeck-harness-relay-');
   const relay = await startServer({ root: relayRoot, user: { username: 'ubuntu', password: 'relay-pass', authorizedKeys: true } });
 
+  // A "Vagrant machine": only reachable from this computer, key login only.
+  const vmKey = generateKeys();
+  const vmRoot = tempDir('hostdeck-harness-vm-');
+  const vm = await startServer({ root: vmRoot, user: { username: 'vagrant', publicKey: vmKey.public } });
+  const vmKeyPath = path.join(vmRoot, 'private_key');
+  fs.writeFileSync(vmKeyPath, vmKey.private, { mode: 0o600 });
+
   const { store } = makeStore();
   const ssh = new SshManager({ store, prompt: async (kind) => (kind === 'hostkey' ? 'trust' : null) });
   const agent = new PhoneAgent({ store, ssh, approve: async (kind, info) => { console.log('approve', kind, JSON.stringify(info)); return true; }, appVersion: 'harness' });
@@ -32,6 +39,7 @@ const { startServer } = require('../test/helpers/fake-server');
 
   await store.upsertServer({ name: 'relay', group: 'CI', host: '127.0.0.1', port: relay.port, username: 'ubuntu', auth: 'password', password: 'relay-pass' });
   await store.upsertServer({ name: 'web-1', group: 'Scaleway', host: '127.0.0.1', port: relay.port, username: 'ubuntu', auth: 'password', password: 'relay-pass' });
+  await store.upsertServer({ name: 'webapp', group: 'Vagrant', host: '127.0.0.1', port: vm.port, username: 'vagrant', auth: 'key', keyPath: vmKeyPath });
   const relayServer = store.listServers().find((s) => s.name === 'relay');
 
   store.data.agent = { enabled: true, lan: true, port: Number(process.env.HARNESS_PORT || 47022) };
@@ -54,12 +62,14 @@ const { startServer } = require('../test/helpers/fake-server');
     files,
     home: os.homedir(),
     relay: { host: '127.0.0.1', port: relay.port, username: 'ubuntu', password: 'relay-pass', tunnelPort: st.relay.port },
+    vagrant: { port: vm.port },
   }, null, 2));
   console.log('harness ready', out);
 
   const stop = async () => {
     await agent.stop();
     await relay.close();
+    await vm.close();
     process.exit(0);
   };
   process.on('SIGTERM', stop);

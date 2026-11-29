@@ -89,7 +89,7 @@ class Sessions extends ChangeNotifier {
           notifyListeners();
         });
       } else {
-        conn = await connector.connectServer(t as Server, secretsFor: store.secretsFor, lookup: store.server);
+        conn = await connector.connectServer(t as Server, secretsFor: store.secretsFor, lookup: store.server, computerLookup: store.computer, phoneKey: store.phoneKey);
         store.touch(t.id);
       }
       live

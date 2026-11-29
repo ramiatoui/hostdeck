@@ -10,6 +10,7 @@ const { Store } = require('./store');
 const { AppLock } = require('./lock');
 const { SshManager } = require('./ssh');
 const { PhoneAgent } = require('./agent');
+const { findVagrantMachines } = require('./vagrant');
 const { readDefaultSshConfig } = require('./sshconfig');
 
 const DOCS_URL = 'https://ramiatoui.com/hostdeck/docs/';
@@ -360,6 +361,7 @@ function buildMenu() {
       submenu: [
         { label: 'Add server', accelerator: 'CmdOrCtrl+N', click: () => send('menu', 'add-server') },
         { label: 'Import from SSH config', click: () => send('menu', 'import-ssh-config') },
+        { label: 'Import Vagrant machines', click: () => send('menu', 'import-vagrant') },
         { type: 'separator' },
         { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => send('menu', 'settings') },
         { label: 'Lock Hostdeck', accelerator: 'CmdOrCtrl+Shift+L', click: () => lockFromShortcut() },
@@ -435,11 +437,13 @@ function registerIpc() {
   });
   handle('servers:duplicate', (id) => store.duplicateServer(id));
   handle('sshconfig:read', () => readDefaultSshConfig());
+  handle('vagrant:find', () => findVagrantMachines());
   handle('sshconfig:import', async (hosts) => {
     const created = {};
     for (const h of hosts) {
       const s = await store.upsertServer({
-        name: h.alias,
+        name: h.name || h.alias,
+        group: h.group || '',
         host: h.host,
         port: h.port,
         username: h.username,

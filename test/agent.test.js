@@ -279,6 +279,31 @@ test('files: browse, read, write, rename and delete in the home folder', { skip:
   }
 });
 
+test('the computer is a jump host for the phone (Vagrant machines and other local hosts)', { skip: posixOnly }, async () => {
+  const ctx = await setup();
+  const vm = await startServer({ root: tempDir('hostdeck-vm-'), user: { username: 'vagrant', password: 'vagrant' } });
+  try {
+    const { client } = await pair(ctx);
+    const tunnel = await new Promise((resolve, reject) => client.forwardOut('127.0.0.1', 0, '127.0.0.1', vm.port, (e, s) => (e ? reject(e) : resolve(s))));
+    const box = await new Promise((resolve, reject) => {
+      const c = new Client();
+      c.on('ready', () => resolve(c));
+      c.on('error', reject);
+      c.connect({ sock: tunnel, username: 'vagrant', password: 'vagrant', hostVerifier: () => true });
+    });
+    const r = await run(box, 'echo inside the vm');
+    assert.strictEqual(r.out.trim(), 'inside the vm');
+    box.end();
+    // A closed port is refused cleanly.
+    const closed = await freePort();
+    await assert.rejects(new Promise((resolve, reject) => client.forwardOut('127.0.0.1', 0, '127.0.0.1', closed, (e, s) => (e ? reject(e) : resolve(s)))));
+    client.end();
+  } finally {
+    await ctx.cleanup();
+    await vm.close();
+  }
+});
+
 test('Windows paths: drives under /C:/ and "/" lists drives', () => {
   const m = new PathMapper({ platform: 'win32', home: 'C:\\Users\\rami' });
   assert.strictEqual(m.normalize('.'), '/C:/Users/rami');

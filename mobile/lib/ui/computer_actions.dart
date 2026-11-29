@@ -36,7 +36,7 @@ Future<void> copyServersFrom(BuildContext context, Computer computer) async {
     final live = await scope.sessions.connect(computer);
     status.value = 'Allow it on ${computer.name}: your computer is asking whether to copy your servers to this phone.';
     final payload = await runJson(live.client, 'hostdeck:servers');
-    final r = await scope.store.importFromComputer(payload);
+    final r = await scope.store.importFromComputer(payload, viaComputerId: computer.id);
     close();
     if (context.mounted) {
       final total = r.added + r.updated;
