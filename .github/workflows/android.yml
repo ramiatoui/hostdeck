@@ -48,6 +48,9 @@ jobs:
           docker run -d --name hostdeck-ci-box --hostname hostdeck-ci-box \
             --label com.docker.compose.project=ci --label com.docker.compose.service=box \
             busybox sh -c 'echo hostdeck ci box ready; sleep 900'
+          mkdir -p "$RUNNER_TEMP/ciapp"
+          printf 'services:\n  app:\n    image: busybox:latest\n    command: ["sh", "-c", "echo app ready; sleep 900"]\n' > "$RUNNER_TEMP/ciapp/compose.yml"
+          docker compose -p ciapp -f "$RUNNER_TEMP/ciapp/compose.yml" up -d
       - name: Test
         working-directory: mobile
         env:

@@ -100,6 +100,43 @@ void main() {
       await isub.cancel();
       expect(ibuf.toString(), contains('in-hostdeck-ci-box-42'));
       expect(ibuf.toString(), contains('24 90'));
+      // Follow the log, then stop: `docker logs -f` ends on the computer.
+      final follow = await lan.client.execute(containerFollowCommand('hostdeck-ci-box', lines: 10));
+      final fbuf = StringBuffer();
+      final fsub = follow.stdout.listen((d) => fbuf.write(utf8.decode(d, allowMalformed: true)));
+      for (var i = 0; i < 50 && !fbuf.toString().contains('hostdeck ci box ready'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(fbuf.toString(), contains('hostdeck ci box ready'));
+      follow.close();
+      await fsub.cancel();
+      var left = '';
+      for (var i = 0; i < 30; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        left = (await run(lan.client, "pgrep -f 'logs -f --tail 1[0] --timestamps' || true")).out.trim();
+        if (left.isEmpty) break;
+      }
+      expect(left, isEmpty, reason: 'docker logs -f is stopped when the phone stops following');
+
+      // Clear the log (root-owned file: sudo without a password on CI).
+      final cleared = await run(lan.client, containerClearLogsCommand('hostdeck-ci-box'));
+      expect(clearLogsProblem(cleared.out), isNull, reason: cleared.out + cleared.err);
+      expect((await run(lan.client, containerLogsCommand('hostdeck-ci-box'))).out.trim(), isEmpty);
+
+      // Pull: busybox is already current, so nothing changes.
+      final pulled = await run(lan.client, containerUpdateCommand(box));
+      expect(updateOutcome(pulled.out), 'uptodate', reason: pulled.out + pulled.err);
+
+      // A real Compose service (CI starts project ciapp).
+      final again = parseDocker((await run(lan.client, dockerCommand)).out);
+      final app = again.containers.firstWhere((c) => c.project == 'ciapp');
+      expect(app.isCompose, isTrue);
+      expect(app.configFiles.single, endsWith('compose.yml'));
+      final up = await run(lan.client, containerUpdateCommand(app));
+      expect(up.code, 0, reason: up.out + up.err);
+      expect(updateOutcome(up.out), 'uptodate', reason: up.out);
+      expect(up.out, contains(r'$ docker compose pull app'));
+
       final restart = await run(lan.client, containerActionCommand('restart', 'hostdeck-ci-box'));
       expect(restart.code, 0, reason: restart.err);
     }

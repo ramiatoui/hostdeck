@@ -34,6 +34,9 @@ const state = {
   views: {}, // serverId -> per-server UI state
 };
 const runsById = new Map();
+// Output streamed for something other than a Run result (followed logs,
+// image updates), by run id.
+const streamsById = new Map();
 const transfers = new Map();
 
 // ---------------------------------------------------------------------------
@@ -835,6 +838,11 @@ async function runCommand(preset) {
 }
 
 api.on('exec:data', ({ runId, stream, data }) => {
+  const other = streamsById.get(runId);
+  if (other) {
+    if (data) other.data(data, stream);
+    return;
+  }
   const run = runsById.get(runId);
   if (!run || !data) return;
   if (run.size > MAX_RUN_OUTPUT) return;
@@ -847,6 +855,11 @@ api.on('exec:data', ({ runId, stream, data }) => {
 });
 
 api.on('exec:exit', ({ runId, code, signal, durationMs }) => {
+  const other = streamsById.get(runId);
+  if (other) {
+    other.exit({ code, signal, durationMs });
+    return;
+  }
   const run = runsById.get(runId);
   if (!run) return;
   Object.assign(run, { running: false, code, signal, durationMs });
@@ -1083,30 +1096,225 @@ async function dockerAction(id, c, action) {
   }
 }
 
-async function showLogs(id, c) {
-  let lines = 300;
+const LOG_SINCE = [['', 'Any time'], ['10m', 'Last 10 minutes'], ['1h', 'Last hour'], ['6h', 'Last 6 hours'], ['1d', 'Last 24 hours']];
+const MAX_LOG_TEXT = 2 * 1024 * 1024;
+
+function showLogs(id, c) {
+  const name = c.name || c.id;
+  let lines = 100;
+  let since = '';
+  let text = '';
+  let follow = null; // run id while live
+  let renderQueued = false;
+  let stoppedByUs = false;
   const pre = h('pre', { class: 'logs mono', tabindex: '0' }, 'Loading…');
-  const linesSel = h('select', { 'aria-label': 'Lines', onchange: () => { lines = Number(linesSel.value); load(); } },
+  const status = h('span', { class: 'muted small' });
+  const search = h('input', { type: 'search', placeholder: 'Search the log', 'aria-label': 'Search the log', class: 'logs-search' });
+  const linesSel = h('select', { 'aria-label': 'Lines', onchange: () => { lines = Number(linesSel.value); reload(); } },
     [100, 300, 1000, 5000].map((n) => h('option', { value: String(n), selected: n === lines }, `Last ${n} lines`)));
+  const sinceSel = h('select', { 'aria-label': 'Time range', onchange: () => { since = sinceSel.value; reload(); } },
+    LOG_SINCE.map(([v, label]) => h('option', { value: v }, label)));
+  const liveBtn = h('button', { class: 'btn small', 'aria-pressed': 'false', title: 'Keep showing new lines as they are written' }, 'Follow');
+
+  const render = () => {
+    renderQueued = false;
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+    const qtext = search.value.trim().toLowerCase();
+    let shown = text;
+    if (qtext) {
+      const all = text.split('\n');
+      const hits = all.filter((l) => l.toLowerCase().includes(qtext));
+      shown = hits.join('\n');
+      status.textContent = `${hits.length} of ${all.length - (text.endsWith('\n') ? 1 : 0)} lines match${follow ? ' · following' : ''}`;
+    } else {
+      status.textContent = follow ? 'Following new lines…' : '';
+    }
+    pre.textContent = shown.trim() ? shown : (qtext ? 'No lines match.' : 'No log output.');
+    if (atBottom || !qtext) pre.scrollTop = pre.scrollHeight;
+  };
+  const queueRender = () => {
+    if (!renderQueued) {
+      renderQueued = true;
+      requestAnimationFrame(render);
+    }
+  };
+  search.addEventListener('input', queueRender);
+
+  const stopFollow = () => {
+    if (!follow) return;
+    stoppedByUs = true;
+    api.call('exec:cancel', follow).catch(() => {});
+    streamsById.delete(follow);
+    follow = null;
+    liveBtn.setAttribute('aria-pressed', 'false');
+    liveBtn.classList.remove('primary');
+    queueRender();
+  };
+  const startFollow = () => {
+    const runId = crypto.randomUUID();
+    follow = runId;
+    stoppedByUs = false;
+    text = '';
+    liveBtn.setAttribute('aria-pressed', 'true');
+    liveBtn.classList.add('primary');
+    pre.textContent = 'Loading…';
+    streamsById.set(runId, {
+      data: (data) => {
+        text += data;
+        if (text.length > MAX_LOG_TEXT) text = text.slice(text.length - MAX_LOG_TEXT / 2);
+        queueRender();
+      },
+      exit: () => {
+        if (follow !== runId) return;
+        follow = null;
+        streamsById.delete(runId);
+        liveBtn.setAttribute('aria-pressed', 'false');
+        liveBtn.classList.remove('primary');
+        if (!stoppedByUs) text += '\n[Stopped following: the container stopped or the connection closed.]\n';
+        queueRender();
+      },
+    });
+    api.call('docker:follow', id, name, { lines, since }, runId).catch((err) => {
+      streamsById.delete(runId);
+      follow = null;
+      text = err.message;
+      queueRender();
+    });
+    queueRender();
+  };
+  liveBtn.addEventListener('click', () => (follow ? stopFollow() : startFollow()));
+
   const load = async () => {
     pre.textContent = 'Loading…';
     try {
-      const text = await api.call('docker:logs', id, c.name || c.id, lines);
-      pre.textContent = text.trim() ? text : 'No log output.';
-      pre.scrollTop = pre.scrollHeight;
+      text = await api.call('docker:logs', id, name, { lines, since });
     } catch (err) {
-      pre.textContent = err.message;
+      text = err.message;
     }
+    render();
+    pre.scrollTop = pre.scrollHeight;
   };
-  const m = openModal({
-    title: `Logs: ${c.name}`,
+  const reload = () => {
+    if (follow) {
+      stopFollow();
+      startFollow();
+    } else load();
+  };
+
+  const restart = async () => {
+    stopFollow();
+    await dockerAction(id, c, 'restart');
+    setTimeout(load, 800);
+  };
+  const clear = async () => {
+    if (!await clearLogs(id, c)) return;
+    const wasLive = Boolean(follow);
+    stopFollow();
+    text = '';
+    if (wasLive) startFollow();
+    else load();
+  };
+
+  let m;
+  const close = () => { stopFollow(); m.close(); };
+  m = openModal({
+    title: `Logs: ${name}`,
     wide: true,
-    body: h('div', null, h('div', { class: 'inline', style: { marginBottom: '10px', gap: '8px' } }, linesSel,
-      h('button', { class: 'btn small', onclick: load }, 'Refresh'),
-      h('button', { class: 'btn small', onclick: () => { navigator.clipboard.writeText(pre.textContent); toast('Logs copied.'); } }, 'Copy')), pre),
-    foot: [h('button', { class: 'btn primary', onclick: () => m.close() }, 'Close')],
+    onCancel: stopFollow,
+    body: h('div', null,
+      h('div', { class: 'logs-bar' },
+        linesSel, sinceSel, liveBtn,
+        h('button', { class: 'btn small', onclick: reload }, 'Refresh'),
+        search,
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn small', onclick: () => { navigator.clipboard.writeText(pre.textContent); toast('Logs copied.'); } }, 'Copy'),
+        h('button', { class: 'btn small', onclick: restart }, 'Restart'),
+        h('button', { class: 'btn small danger', onclick: clear }, 'Clear logs')),
+      h('div', { class: 'logs-status' }, status),
+      pre),
+    foot: [h('button', { class: 'btn primary', onclick: close }, 'Close')],
   });
   load();
+}
+
+/** Ask, then empty a container's log. Resolves true when cleared. */
+async function clearLogs(id, c) {
+  const name = c.name || c.id;
+  const ok = await confirmDialog({
+    title: `Clear the logs of ${name}?`,
+    desc: 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone. The container keeps running. When your user may not write the log file, Hostdeck uses sudo without a password, or a throwaway busybox container.',
+    confirm: 'Clear logs',
+    danger: true,
+  });
+  if (!ok) return false;
+  try {
+    const r = await api.call('docker:clearLogs', id, name);
+    if (r.ok) toast(`${name}: logs cleared.`);
+    else showError(new Error(r.message), `Could not clear the logs of ${name}`);
+    return r.ok;
+  } catch (err) {
+    showError(err, `Could not clear the logs of ${name}`);
+    return false;
+  }
+}
+
+const MARK_RE = /@@hostdeck-docker@@([^\n]*)\n?/g;
+
+/** Pull a container's image and update it, with the output in a dialog. */
+async function updateContainer(id, c) {
+  const name = c.name || c.id;
+  const compose = Boolean(c.project && c.service && c.workingDir);
+  const ok = await confirmDialog({
+    title: compose ? `Pull and update ${c.service}?` : `Pull the image of ${name}?`,
+    desc: compose
+      ? `Hostdeck pulls ${c.image} with Docker Compose in ${c.workingDir}. If the image changed, only this service is recreated (docker compose up -d --no-deps ${c.service}); it is offline for a moment. If nothing changed, nothing is restarted.`
+      : `Hostdeck pulls the latest ${c.image}. This container was not started by Docker Compose, so Hostdeck cannot recreate it with the same settings: when a newer image arrives, recreate the container the way you created it.`,
+    confirm: compose ? 'Pull and update' : 'Pull image',
+  });
+  if (!ok) return;
+  const runId = crypto.randomUUID();
+  const pre = h('pre', { class: 'logs mono' });
+  const result = h('div', { class: 'update-result muted' }, 'Pulling…');
+  let out = '';
+  const d = dockerState(id);
+  d.busy[c.id] = 'update';
+  refreshDockerPane(id);
+  const m = openModal({
+    title: compose ? `Update ${c.service}` : `Pull ${c.image}`,
+    wide: true,
+    body: h('div', null, result, pre),
+    foot: [h('button', { class: 'btn primary', onclick: () => m.close() }, 'Close')],
+  });
+  streamsById.set(runId, {
+    data: (data) => {
+      out += data;
+      pre.textContent = out.replace(MARK_RE, '');
+      pre.scrollTop = pre.scrollHeight;
+    },
+    exit: () => {},
+  });
+  try {
+    const info = await api.call('docker:update', id, {
+      name, id: c.id, image: c.image, project: c.project, service: c.service, workingDir: c.workingDir, configFiles: c.configFiles || [],
+    }, runId);
+    const outcome = (/@@hostdeck-docker@@(uptodate|updated|pulled|nocompose)/.exec(out) || [])[1];
+    const msg = {
+      uptodate: ['ok', 'Already up to date: no newer image, nothing was restarted.'],
+      updated: ['ok', `Updated: ${c.service} now runs the new image.`],
+      pulled: ['warn', 'A newer image was downloaded. Recreate the container to use it.'],
+      nocompose: ['bad', 'Docker Compose is not installed on the server, so the service cannot be updated.'],
+    }[outcome] || (info.code === 0 ? ['ok', 'Done.'] : ['bad', `Failed with exit code ${info.code}. See the output below.`]);
+    result.className = `update-result ${msg[0]}`;
+    result.textContent = msg[1];
+    if (outcome === 'updated') toast(`${c.service} updated.`);
+  } catch (err) {
+    result.className = 'update-result bad';
+    result.textContent = err.message;
+  } finally {
+    streamsById.delete(runId);
+    delete d.busy[c.id];
+    loadDocker(id);
+  }
 }
 
 function portChips(id, c) {
@@ -1128,6 +1336,9 @@ function containerRow(id, c, server) {
     running ? { label: 'Restart', run: () => dockerAction(id, c, 'restart') } : { label: 'Start', run: () => dockerAction(id, c, 'start') },
     ...(running ? [{ label: 'Stop', danger: true, run: () => dockerAction(id, c, 'stop') }] : []),
     '-',
+    { label: c.project && c.service && c.workingDir ? 'Pull image and update' : 'Pull latest image', run: () => updateContainer(id, c) },
+    { label: 'Clear logs', danger: true, run: () => clearLogs(id, c) },
+    '-',
     { label: 'Copy container ID', run: () => { navigator.clipboard.writeText(c.id); toast('Container ID copied.'); } },
     { label: 'Copy name', run: () => { navigator.clipboard.writeText(c.name); toast('Name copied.'); } },
   ]));
@@ -1138,7 +1349,7 @@ function containerRow(id, c, server) {
     h('div', { class: 'ctr-name', role: 'cell' },
       h('strong', null, c.service && c.project ? c.service : c.name),
       h('span', { class: 'mono muted' }, c.image)),
-    h('div', { class: 'ctr-status', role: 'cell' }, busy ? h('span', { class: 'muted' }, `${busy === 'start' ? 'Starting' : busy === 'stop' ? 'Stopping' : 'Restarting'}…`) : [statusText, ' ', healthBadge]),
+    h('div', { class: 'ctr-status', role: 'cell' }, busy ? h('span', { class: 'muted' }, `${{ start: 'Starting', stop: 'Stopping', restart: 'Restarting', update: 'Updating' }[busy] || 'Working'}…`) : [statusText, ' ', healthBadge]),
     h('div', { class: 'ctr-num', role: 'cell', title: 'CPU, share of one core' }, running && u && u.cpu !== null ? [h('span', { class: 'mono' }, `${u.cpu.toFixed(1)}%`)] : h('span', { class: 'muted' }, '–')),
     h('div', { class: 'ctr-num', role: 'cell', title: u ? `Memory ${u.memUsage}` : '' }, running && u && u.memPercent !== null
       ? [h('span', { class: 'mono' }, (u.memUsage || '').split('/')[0].trim()), usageBar(u.memPercent)]

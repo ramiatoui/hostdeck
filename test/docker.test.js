@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { parseDocker, parsePorts, DOCKER_COMMAND, shellCommand } = require('../src/main/docker');
+const { parseDocker, parsePorts, DOCKER_COMMAND, shellCommand, logsCommand, updateOutcome, withoutMarks } = require('../src/main/docker');
 const { SshManager } = require('../src/main/ssh');
 const { makeStore, tempDir } = require('./helpers/env');
 const { startServer } = require('./helpers/fake-server');
@@ -71,11 +71,25 @@ function fakeDocker({ denied = false } = {}) {
     'case "$1" in',
     '  ps) if [ "$2" = "-q" ]; then exit 0; fi; cat "$D/ps.jsonl";;',
     '  stats) cat "$D/stats.jsonl";;',
-    '  logs) echo "args: $*"; echo "GET /health 200";;',
+    '  logs) echo "args: $*"; echo "GET /health 200"',
+    '    if [ -f "$D/slow" ]; then echo $$ > "$D/follow.pid"; echo waiting; exec sleep 60; fi;;',
+    '  inspect) case "$3" in',
+    '    *LogConfig*) cat "$D/driver" 2>/dev/null || echo json-file;;',
+    '    *LogPath*) echo "$D/logs/$4-json.log";;',
+    '    *Config.Image*) echo "nginx:1.27";;',
+    '    *) cat "$D/current";;',
+    '    esac;;',
+    '  image) cat "$D/latest";;',
+    '  pull) echo "pulling $2"; if [ -f "$D/newer" ]; then cp "$D/newer" "$D/latest"; fi; echo "pull $2" >> "$D/actions.log";;',
+    '  compose) shift; [ "$1" = version ] && exit 0; echo "compose $* in $(pwd)" >> "$D/actions.log";',
+    '    case " $* " in *" pull "*) echo "Pulling web"; if [ -f "$D/newer" ]; then cp "$D/newer" "$D/latest"; fi;; *" up "*) cp "$D/latest" "$D/current";; esac;;',
     '  start|stop|restart) echo "$2"; echo "$1 $2" >> "$D/actions.log";;',
     '  exec) echo "inside container $3";;',
     'esac'].join('\n');
   fs.writeFileSync(path.join(dir, 'docker'), `${sh}\n`, { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, 'logs'));
+  fs.writeFileSync(path.join(dir, 'current'), 'sha256:old\n');
+  fs.writeFileSync(path.join(dir, 'latest'), 'sha256:old\n');
   // A sudo that refuses, like `sudo -n` without a NOPASSWD rule.
   fs.writeFileSync(path.join(dir, 'sudo'), '#!/bin/sh\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o755 });
   return dir;
@@ -137,4 +151,88 @@ test('the command works in a POSIX shell without Docker', { skip: posixOnly }, (
   // Only an empty folder on PATH: no docker at all.
   const out = execFileSync('/bin/sh', ['-c', DOCKER_COMMAND], { env: { PATH: tempDir('hostdeck-nodocker-') } }).toString();
   assert.strictEqual(parseDocker(out).status, 'missing');
+});
+
+test('compose config files and log options', () => {
+  const web = parseDocker(sample()).containers.find((c) => c.name === 'shop-web-1');
+  assert.deepStrictEqual(web.configFiles, ['/srv/shop/compose.yml', '/srv/shop/compose.prod.yml'], 'a label value with commas');
+  assert.match(logsCommand('web', { lines: 100, since: '1d' }), /logs --tail 100 --since 24h --timestamps 'web'/);
+  assert.match(logsCommand('web', { lines: 99999, since: '1h; rm -rf /' }), /logs --tail 5000 --timestamps 'web'/, 'bad values are dropped');
+  assert.strictEqual(withoutMarks('a\n@@hostdeck-docker@@updated\nb\n'), 'a\nb\n');
+  assert.strictEqual(updateOutcome('x\n@@hostdeck-docker@@uptodate\n'), 'uptodate');
+});
+
+function streamed(ssh, start) {
+  const runId = `t-${Math.random()}`;
+  let out = '';
+  const onData = (e) => { if (e.runId === runId) out += e.data; };
+  ssh.on('exec:data', onData);
+  return start(runId).then((info) => { ssh.off('exec:data', onData); return { out, code: info.code }; });
+}
+
+test('over SSH: follow and clear logs', { skip: posixOnly }, async () => {
+  await withServer({}, async ({ ssh, id, dir }) => {
+    const follow = await streamed(ssh, (runId) => ssh.dockerFollow(id, 'shop-web-1', { lines: 100, since: '10m' }, runId));
+    assert.match(follow.out, /args: logs -f --tail 100 --since 10m --timestamps shop-web-1/);
+
+    // Stopping a follow ends `docker logs -f` on the server right away.
+    fs.writeFileSync(path.join(dir, 'slow'), '');
+    const runId = 'follow-stop';
+    let got = '';
+    const onData = (e) => { if (e.runId === runId) got += e.data; };
+    ssh.on('exec:data', onData);
+    const done = ssh.dockerFollow(id, 'shop-db-1', { lines: 10 }, runId);
+    for (let i = 0; i < 50 && !got.includes('waiting'); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.match(got, /waiting/);
+    ssh.cancelExec(runId);
+    await done;
+    ssh.off('exec:data', onData);
+    let alive = true;
+    for (let i = 0; i < 30 && alive; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      alive = fs.existsSync(path.join(dir, 'follow.pid')) && (() => { try { process.kill(Number(fs.readFileSync(path.join(dir, 'follow.pid'), 'utf8')), 0); return true; } catch (_) { return false; } })();
+    }
+    assert.strictEqual(alive, false, 'docker logs -f was stopped');
+    assert.ok(!ssh.store.getHistory || !JSON.stringify(ssh.store.data.history || {}).includes('logs -f'), 'not added to the command history');
+
+    const log = path.join(dir, 'logs', 'shop-web-1-json.log');
+    fs.writeFileSync(log, '{"log":"old line"}\n');
+    fs.writeFileSync(`${log}.1`, 'rotated');
+    const r = await ssh.dockerClearLogs(id, 'shop-web-1');
+    assert.deepStrictEqual(r, { ok: true, message: 'Logs cleared.' });
+    assert.strictEqual(fs.readFileSync(log, 'utf8'), '');
+    assert.ok(!fs.existsSync(`${log}.1`), 'rotated files go too');
+
+    fs.writeFileSync(path.join(dir, 'driver'), 'journald\n');
+    const j = await ssh.dockerClearLogs(id, 'shop-web-1');
+    assert.strictEqual(j.ok, false);
+    assert.match(j.message, /journald/);
+  });
+});
+
+test('over SSH: pull and update a Compose service, or just pull', { skip: posixOnly }, async () => {
+  await withServer({}, async ({ ssh, id, dir }) => {
+    const appDir = tempDir('hostdeck-app-');
+    const web = { name: 'shop-web-1', image: 'nginx:1.27', project: 'shop', service: 'web', workingDir: appDir, configFiles: [`${appDir}/compose.yml`, `${appDir}/compose.prod.yml`] };
+    const actions = () => (fs.existsSync(path.join(dir, 'actions.log')) ? fs.readFileSync(path.join(dir, 'actions.log'), 'utf8') : '');
+
+    let r = await streamed(ssh, (runId) => ssh.dockerUpdate(id, web, runId));
+    assert.strictEqual(updateOutcome(r.out), 'uptodate', r.out);
+    assert.strictEqual(r.code, 0);
+    assert.doesNotMatch(actions(), / up /, 'nothing is recreated when the image did not change');
+
+    fs.writeFileSync(path.join(dir, 'newer'), 'sha256:new\n');
+    r = await streamed(ssh, (runId) => ssh.dockerUpdate(id, web, runId));
+    assert.strictEqual(updateOutcome(r.out), 'updated', r.out);
+    assert.match(r.out, /\$ docker compose up -d --no-deps web/);
+    const realApp = fs.realpathSync(appDir);
+    assert.ok(actions().includes(`compose -p shop -f ${appDir}/compose.yml -f ${appDir}/compose.prod.yml up -d --no-deps web in `), actions());
+    assert.ok(actions().includes(realApp) || actions().includes(appDir), 'runs in the app folder');
+
+    fs.writeFileSync(path.join(dir, 'current'), 'sha256:old\n');
+    fs.writeFileSync(path.join(dir, 'latest'), 'sha256:old\n');
+    r = await streamed(ssh, (runId) => ssh.dockerUpdate(id, { name: 'uptime-kuma', image: 'nginx:1.27' }, runId));
+    assert.strictEqual(updateOutcome(r.out), 'pulled', r.out);
+    assert.match(actions(), /pull nginx:1\.27/);
+  });
 });

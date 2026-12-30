@@ -532,7 +532,10 @@ function registerIpc() {
   handle('shell:open', (serverId, size) => ssh.openShell(serverId, size));
   handle('docker:list', (serverId) => ssh.docker(serverId));
   handle('docker:action', (serverId, action, container) => ssh.dockerAction(serverId, action, container));
-  handle('docker:logs', (serverId, container, lines) => ssh.dockerLogs(serverId, container, lines));
+  handle('docker:logs', (serverId, container, opts) => ssh.dockerLogs(serverId, container, opts));
+  handle('docker:follow', (serverId, container, opts, runId) => ssh.dockerFollow(serverId, container, opts, runId));
+  handle('docker:clearLogs', (serverId, container) => ssh.dockerClearLogs(serverId, container));
+  handle('docker:update', (serverId, container, runId) => ssh.dockerUpdate(serverId, container, runId));
   handle('shell:resize', (shellId, cols, rows) => ssh.resizeShell(shellId, cols, rows));
   handle('shell:close', (shellId) => ssh.closeShell(shellId));
   ipcMain.on('shell:write', (_e, shellId, data) => { if (!appLock.locked) ssh.writeShell(shellId, data); });

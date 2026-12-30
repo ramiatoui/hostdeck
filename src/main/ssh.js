@@ -501,9 +501,25 @@ class SshManager extends EventEmitter {
     return out;
   }
 
-  /** The last lines of a container's log. */
-  dockerLogs(serverId, container, lines = 300) {
-    return this.capture(serverId, docker.logsCommand(container, lines));
+  /** The last lines of a container's log; opts { lines, since }. */
+  dockerLogs(serverId, container, opts = 300) {
+    return this.capture(serverId, docker.logsCommand(container, opts));
+  }
+
+  /** Stream a container's log as it grows (exec:data events); stop with cancelExec. */
+  dockerFollow(serverId, container, opts, runId) {
+    return this.exec(serverId, docker.followCommand(container, opts), { runId, history: false });
+  }
+
+  /** Empty a container's log. Resolves { ok, message }. */
+  async dockerClearLogs(serverId, container) {
+    const { out } = await this.captureAll(serverId, docker.clearLogsCommand(container));
+    return docker.parseClearLogs(out);
+  }
+
+  /** Pull a container's image and update it; output streams like a command. */
+  dockerUpdate(serverId, container, runId) {
+    return this.exec(serverId, docker.updateCommand(container), { runId, history: false });
   }
 
   /** Like capture, with stderr and the exit code. */
@@ -543,11 +559,11 @@ class SshManager extends EventEmitter {
    * Run a command. Output streams through 'exec:data' events; resolves with
    * the exit info once the command finishes.
    */
-  exec(serverId, command, { runId = crypto.randomUUID(), cwd = '', pty = false } = {}) {
+  exec(serverId, command, { runId = crypto.randomUUID(), cwd = '', pty = false, history = true } = {}) {
     const client = this._client(serverId);
     const full = cwd ? `cd ${shellQuote(cwd)} && ${command}` : command;
     const started = Date.now();
-    this.store.addHistory(serverId, command);
+    if (history) this.store.addHistory(serverId, command);
 
     return new Promise((resolve, reject) => {
       const opts = pty ? { pty: { term: 'xterm-256color', cols: 200, rows: 50 } } : {};

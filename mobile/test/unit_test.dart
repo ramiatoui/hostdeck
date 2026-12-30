@@ -279,6 +279,44 @@ void main() {
       expect(containerLogsCommand('db', lines: 999999), contains('logs --tail 5000 --timestamps '));
       expect(containerActionCommand('restart', 'db'), endsWith("restart 'db'"));
       expect(() => containerActionCommand('rm', 'db'), throwsArgumentError);
+      final web = parseDocker(dockerSample()).containers.firstWhere((c) => c.name == 'shop-web-1');
+      expect(web.configFiles, ['/srv/shop/compose.yml', '/srv/shop/compose.prod.yml']);
+      expect(web.isCompose, isTrue);
+      expect(containerLogsCommand('web', lines: 100, since: '1d'), contains("logs --tail 100 --since 24h --timestamps 'web'"));
+      expect(containerLogsCommand('web', since: '1h; reboot'), isNot(contains('reboot')));
+      expect(clearLogsProblem('@@hostdeck-docker@@cleared\n'), isNull);
+      expect(clearLogsProblem('@@hostdeck-docker@@driver journald\n'), contains('journald'));
+      expect(updateOutcome('x\n@@hostdeck-docker@@updated\n'), 'updated');
+      expect(withoutMarks('a\n@@hostdeck-docker@@updated\nb\n'), 'a\nb\n');
+    });
+
+    test('commands are the same as the desktop app\'s', () async {
+      final node = await Process.run('node', ['--version']).then((r) => r.exitCode == 0).catchError((_) => false);
+      if (!node) return; // node is not installed
+      final web = parseDocker(dockerSample()).containers.firstWhere((c) => c.name == 'shop-web-1');
+      final kuma = parseDocker(dockerSample()).containers.firstWhere((c) => c.name == 'uptime-kuma');
+      final js = '''
+const d = require(process.argv[1]);
+const web = ${jsonEncode({'name': web.name, 'image': web.image, 'project': web.project, 'service': web.service, 'workingDir': web.workingDir, 'configFiles': web.configFiles})};
+const kuma = ${jsonEncode({'name': kuma.name, 'image': kuma.image, 'project': '', 'service': '', 'workingDir': ''})};
+console.log(JSON.stringify([
+  d.logsCommand("it's", { lines: 300, since: '1d' }),
+  d.followCommand('web', { lines: 100, since: '10m' }),
+  d.clearLogsCommand("it's"),
+  d.updateCommand(web),
+  d.updateCommand(kuma),
+  d.shellCommand('web'),
+]));
+''';
+      final r = await Process.run('node', ['-e', js, '${Directory.current.path}/../src/main/docker.js']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final desktop = (jsonDecode(r.stdout as String) as List).cast<String>();
+      expect(containerLogsCommand("it's", lines: 300, since: '1d'), desktop[0]);
+      expect(containerFollowCommand('web', lines: 100, since: '10m'), desktop[1]);
+      expect(containerClearLogsCommand("it's"), desktop[2]);
+      expect(containerUpdateCommand(web), desktop[3]);
+      expect(containerUpdateCommand(kuma), desktop[4]);
+      expect(containerShellCommand('web'), desktop[5]);
     });
   });
 

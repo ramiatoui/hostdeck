@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:dartssh2/dartssh2.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -118,6 +121,13 @@ class _DockerTabState extends State<DockerTab> with AutomaticKeepAliveClientMixi
           if (c.running)
             ListTile(leading: Icon(Icons.stop_circle_outlined, color: Hd.bad(ctx)), title: Text('Stop', style: TextStyle(color: Hd.bad(ctx))), onTap: () => Navigator.of(ctx).pop('stop')),
           if (!c.running) ListTile(leading: const Icon(Icons.play_arrow), title: const Text('Start'), onTap: () => Navigator.of(ctx).pop('start')),
+          ListTile(
+            leading: const Icon(Icons.system_update_alt),
+            title: Text(c.isCompose ? 'Pull image and update' : 'Pull latest image'),
+            subtitle: Text(c.isCompose ? 'Recreates ${c.service} only if the image changed' : 'Not started by Compose: pulls only'),
+            onTap: () => Navigator.of(ctx).pop('update'),
+          ),
+          ListTile(leading: Icon(Icons.delete_sweep_outlined, color: Hd.bad(ctx)), title: Text('Clear logs', style: TextStyle(color: Hd.bad(ctx))), onTap: () => Navigator.of(ctx).pop('clear')),
           ListTile(leading: const Icon(Icons.copy), title: const Text('Copy name'), onTap: () => Navigator.of(ctx).pop('copy')),
           const SizedBox(height: 8),
         ]),
@@ -129,6 +139,20 @@ class _DockerTabState extends State<DockerTab> with AutomaticKeepAliveClientMixi
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContainerShellScreen(target: widget.target, container: c.name)));
       case 'logs':
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContainerLogsScreen(target: widget.target, container: c.name)));
+      case 'update':
+        final ok = await confirm(
+          context,
+          title: c.isCompose ? 'Pull and update ${c.service}?' : 'Pull the image of ${c.name}?',
+          text: c.isCompose
+              ? 'Pulls ${c.image} with Docker Compose in ${c.workingDir}. If the image changed, only this service is recreated and is offline for a moment. If nothing changed, nothing restarts.'
+              : 'Pulls the latest ${c.image}. This container was not started by Docker Compose, so Hostdeck cannot recreate it with the same settings.',
+          action: c.isCompose ? 'Pull and update' : 'Pull image',
+        );
+        if (!ok || !mounted) return;
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContainerUpdateScreen(target: widget.target, container: c)));
+        _load();
+      case 'clear':
+        await clearContainerLogs(context, widget.target, c.name);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: c.name));
         if (mounted) showMessage(context, 'Name copied.');
@@ -347,7 +371,32 @@ class ContainerShellScreen extends StatelessWidget {
       );
 }
 
-/// The last lines of a container's log.
+/// Ask, then empty a container's log. Returns true when cleared.
+Future<bool> clearContainerLogs(BuildContext context, Target target, String container) async {
+  final ok = await confirm(
+    context,
+    title: 'Clear the logs of $container?',
+    text: 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone. The container keeps running.',
+    action: 'Clear logs',
+    danger: true,
+  );
+  if (!ok || !context.mounted) return false;
+  try {
+    final live = await AppScope.of(context).sessions.connect(target);
+    final res = await live.client.runWithResult(containerClearLogsCommand(container));
+    final problem = clearLogsProblem(utf8.decode(res.stdout, allowMalformed: true));
+    if (context.mounted) showMessage(context, problem ?? '$container: logs cleared.', error: problem != null);
+    return problem == null;
+  } catch (e) {
+    if (context.mounted) showMessage(context, describeError(e), error: true);
+    return false;
+  }
+}
+
+const _sinceOptions = [('', 'Any time'), ('10m', 'Last 10 minutes'), ('1h', 'Last hour'), ('6h', 'Last 6 hours'), ('1d', 'Last 24 hours')];
+
+/// A container's log: last N lines, a time range, live follow and search,
+/// with restart and clear.
 class ContainerLogsScreen extends StatefulWidget {
   const ContainerLogsScreen({super.key, required this.target, required this.container});
   final Target target;
@@ -358,34 +407,45 @@ class ContainerLogsScreen extends StatefulWidget {
 }
 
 class _ContainerLogsScreenState extends State<ContainerLogsScreen> {
+  static const _maxText = 1024 * 1024;
   String _text = '';
   bool _loading = true;
-  int _lines = 300;
+  int _lines = 100;
+  String _since = '';
+  SSHSession? _follow;
+  bool _stoppedByUs = false;
   final _scroll = ScrollController();
+  final _search = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    _search.addListener(() => setState(() {}));
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
   void dispose() {
+    _stopFollow(quiet: true);
     _scroll.dispose();
+    _search.dispose();
     super.dispose();
+  }
+
+  void _toBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
       final live = await AppScope.of(context).sessions.connect(widget.target);
-      final res = await live.client.runWithResult(containerLogsCommand(widget.container, lines: _lines));
-      final text = utf8.decode(res.stdout, allowMalformed: true);
+      final res = await live.client.runWithResult(containerLogsCommand(widget.container, lines: _lines, since: _since));
       if (!mounted) return;
-      setState(() => _text = text.trim().isEmpty ? 'No log output.' : text);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      });
+      setState(() => _text = utf8.decode(res.stdout, allowMalformed: true));
+      _toBottom();
     } catch (e) {
       if (mounted) setState(() => _text = describeError(e));
     } finally {
@@ -393,42 +453,284 @@ class _ContainerLogsScreenState extends State<ContainerLogsScreen> {
     }
   }
 
+  Future<void> _startFollow() async {
+    setState(() {
+      _text = '';
+      _loading = true;
+      _stoppedByUs = false;
+    });
+    try {
+      final live = await AppScope.of(context).sessions.connect(widget.target);
+      final session = await live.client.execute(containerFollowCommand(widget.container, lines: _lines, since: _since));
+      if (!mounted) {
+        session.close();
+        return;
+      }
+      setState(() {
+        _follow = session;
+        _loading = false;
+      });
+      session.stdout.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen((s) {
+        if (!mounted) return;
+        final atBottom = !_scroll.hasClients || _scroll.position.maxScrollExtent - _scroll.offset < 60;
+        setState(() {
+          _text += s;
+          if (_text.length > _maxText) _text = _text.substring(_text.length - _maxText ~/ 2);
+        });
+        if (atBottom) _toBottom();
+      });
+      session.done.whenComplete(() {
+        if (!mounted || _follow != session) return;
+        setState(() {
+          _follow = null;
+          if (!_stoppedByUs) _text += '\n[Stopped following: the container stopped or the connection closed.]\n';
+        });
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _text = describeError(e);
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  void _stopFollow({bool quiet = false}) {
+    final s = _follow;
+    if (s == null) return;
+    _stoppedByUs = true;
+    _follow = null;
+    s.close();
+    if (!quiet && mounted) setState(() {});
+  }
+
+  void _reload() {
+    if (_follow != null) {
+      _stopFollow();
+      _startFollow();
+    } else {
+      _load();
+    }
+  }
+
+  Future<void> _restart() async {
+    final ok = await confirm(context,
+        title: 'Restart ${widget.container}?', text: 'The container stops and starts again. Anything it serves is offline for a moment.', action: 'Restart');
+    if (!ok || !mounted) return;
+    final wasLive = _follow != null;
+    _stopFollow();
+    try {
+      final live = await AppScope.of(context).sessions.connect(widget.target);
+      final res = await live.client.runWithResult(containerActionCommand('restart', widget.container));
+      if (!mounted) return;
+      showMessage(context, res.exitCode == 0 ? '${widget.container}: restarted.' : utf8.decode(res.stderr, allowMalformed: true).trim(), error: res.exitCode != 0);
+    } catch (e) {
+      if (mounted) showMessage(context, describeError(e), error: true);
+    }
+    if (!mounted) return;
+    wasLive ? _startFollow() : _load();
+  }
+
+  Future<void> _clear() async {
+    final wasLive = _follow != null;
+    if (!await clearContainerLogs(context, widget.target, widget.container) || !mounted) return;
+    _stopFollow();
+    wasLive ? _startFollow() : _load();
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          titleSpacing: 0,
-          title: Text('Logs: ${widget.container}', maxLines: 1, overflow: TextOverflow.ellipsis),
-          actions: [
-            PopupMenuButton<int>(
-              tooltip: 'Lines',
-              initialValue: _lines,
-              icon: const Icon(Icons.format_list_numbered),
-              onSelected: (n) {
-                _lines = n;
-                _load();
-              },
-              itemBuilder: (_) => [for (final n in const [100, 300, 1000]) PopupMenuItem(value: n, child: Text('Last $n lines'))],
-            ),
-            IconButton(
-              tooltip: 'Copy',
-              icon: const Icon(Icons.copy),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: _text));
+  Widget build(BuildContext context) {
+    final query = _search.text.trim().toLowerCase();
+    var shown = _text;
+    String? count;
+    if (query.isNotEmpty) {
+      final all = _text.split('\n').where((l) => l.isNotEmpty).toList();
+      final hits = all.where((l) => l.toLowerCase().contains(query)).toList();
+      shown = hits.join('\n');
+      count = '${hits.length} of ${all.length} lines';
+    }
+    final live = _follow != null;
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.container, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(
+            [
+              live ? 'Following' : 'Last $_lines lines',
+              if (_since.isNotEmpty) _sinceOptions.firstWhere((o) => o.$1 == _since).$2.toLowerCase(),
+            ].join(' · '),
+            style: TextStyle(fontSize: 12, color: live ? Hd.ok(context) : Hd.muted(context)),
+          ),
+        ]),
+        actions: [
+          IconButton(
+            tooltip: live ? 'Stop following' : 'Follow new lines',
+            isSelected: live,
+            icon: const Icon(Icons.play_circle_outline),
+            selectedIcon: Icon(Icons.pause_circle, color: Hd.ok(context)),
+            onPressed: () => live ? _stopFollow() : _startFollow(),
+          ),
+          IconButton(tooltip: 'Refresh', onPressed: _loading ? null : _reload, icon: const Icon(Icons.refresh)),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (v) {
+              if (v.startsWith('lines:')) {
+                _lines = int.parse(v.substring(6));
+                _reload();
+              } else if (v.startsWith('since:')) {
+                _since = v.substring(6);
+                _reload();
+              } else if (v == 'copy') {
+                Clipboard.setData(ClipboardData(text: shown));
                 showMessage(context, 'Logs copied.');
-              },
+              } else if (v == 'restart') {
+                _restart();
+              } else if (v == 'clear') {
+                _clear();
+              }
+            },
+            itemBuilder: (_) => [
+              for (final n in const [100, 300, 1000, 5000]) CheckedPopupMenuItem(value: 'lines:$n', checked: _lines == n, child: Text('Last $n lines')),
+              const PopupMenuDivider(),
+              for (final o in _sinceOptions) CheckedPopupMenuItem(value: 'since:${o.$1}', checked: _since == o.$1, child: Text(o.$2)),
+              const PopupMenuDivider(),
+              const PopupMenuItem(value: 'copy', child: Text('Copy')),
+              const PopupMenuItem(value: 'restart', child: Text('Restart container')),
+              PopupMenuItem(value: 'clear', child: Text('Clear logs', style: TextStyle(color: Hd.bad(context)))),
+            ],
+          ),
+        ],
+      ),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: TextField(
+            controller: _search,
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search, size: 20),
+              hintText: 'Search the log',
+              suffixText: count,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            IconButton(tooltip: 'Refresh', onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh)),
-          ],
+          ),
         ),
-        body: _loading && _text.isEmpty
-            ? const Center(child: CircularProgressIndicator())
-            : Container(
-                color: Hd.sunken(context),
-                child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 40),
-                  child: SelectableText(_text, style: Hd.monoStyle(context, size: 11.5)),
+        Expanded(
+          child: _loading && _text.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : Container(
+                  width: double.infinity,
+                  color: Hd.sunken(context),
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 40),
+                    child: SelectableText(
+                      shown.trim().isEmpty ? (query.isEmpty ? 'No log output.' : 'No lines match.') : shown,
+                      style: Hd.monoStyle(context, size: 11.5),
+                    ),
+                  ),
                 ),
-              ),
-      );
+        ),
+      ]),
+    );
+  }
+}
+
+/// Pull a container's image and update it, with the output as it comes.
+class ContainerUpdateScreen extends StatefulWidget {
+  const ContainerUpdateScreen({super.key, required this.target, required this.container});
+  final Target target;
+  final DockerContainer container;
+
+  @override
+  State<ContainerUpdateScreen> createState() => _ContainerUpdateScreenState();
+}
+
+class _ContainerUpdateScreenState extends State<ContainerUpdateScreen> {
+  String _out = '';
+  bool _running = true;
+  String _result = '';
+  bool _ok = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _run());
+  }
+
+  Future<void> _run() async {
+    final c = widget.container;
+    try {
+      final live = await AppScope.of(context).sessions.connect(widget.target);
+      final session = await live.client.execute(containerUpdateCommand(c));
+      final done = Completer<void>();
+      var open = 2;
+      void finished() {
+        if (--open == 0 && !done.isCompleted) done.complete();
+      }
+
+      void add(String s) {
+        if (!mounted) return;
+        setState(() => _out += s);
+      }
+
+      session.stdout.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen(add, onDone: finished, onError: (_) => finished());
+      session.stderr.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen(add, onDone: finished, onError: (_) => finished());
+      await session.done;
+      await done.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+      final outcome = updateOutcome(_out);
+      final code = session.exitCode;
+      if (!mounted) return;
+      setState(() {
+        (_ok, _result) = switch (outcome) {
+          'uptodate' => (true, 'Already up to date: no newer image, nothing was restarted.'),
+          'updated' => (true, 'Updated: ${c.service} now runs the new image.'),
+          'pulled' => (true, 'A newer image was downloaded. This container was not started by Docker Compose: recreate it the way you created it to use the new image.'),
+          'nocompose' => (false, 'Docker Compose is not installed on the server, so the service cannot be updated.'),
+          _ => code == 0 ? (true, 'Done.') : (false, 'Failed with exit code $code. See the output below.'),
+        };
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _ok = false;
+          _result = describeError(e);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.container;
+    return Scaffold(
+      appBar: AppBar(titleSpacing: 0, title: Text(c.isCompose ? 'Update ${c.service}' : 'Pull ${c.image}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          child: _running
+              ? Row(children: [
+                  const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(c.isCompose ? 'Pulling ${c.image} and updating ${c.service}…' : 'Pulling ${c.image}…')),
+                ])
+              : Text(_result, style: TextStyle(fontWeight: FontWeight.w600, color: _ok ? Hd.ok(context) : Hd.bad(context), height: 1.4)),
+        ),
+        Expanded(
+          child: Container(
+            color: Hd.sunken(context),
+            child: SingleChildScrollView(
+              reverse: true,
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 40),
+              child: SelectableText(withoutMarks(_out), style: Hd.monoStyle(context, size: 11.5)),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
 }

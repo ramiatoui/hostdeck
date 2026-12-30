@@ -29,7 +29,97 @@ String _docker(String args) => 'if docker ps -q >/dev/null 2>&1; then D="docker"
 String containerShellCommand(String container) =>
     _docker("exec -it ${_q(container)} sh -c 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'");
 
-String containerLogsCommand(String container, {int lines = 300}) => _docker('logs --tail ${lines.clamp(10, 5000)} --timestamps ${_q(container)} 2>&1');
+String _logArgs(int lines, String since) {
+  final s = RegExp(r'^\d{1,4}[smhd]$').hasMatch(since)
+      ? ' --since ${since.endsWith('d') ? '${int.parse(since.substring(0, since.length - 1)) * 24}h' : since}'
+      : '';
+  return '--tail ${lines.clamp(10, 5000)}$s --timestamps';
+}
+
+/// The last lines of a container's log; [since] like '10m', '1h', '1d' or ''.
+String containerLogsCommand(String container, {int lines = 300, String since = ''}) => _docker('logs ${_logArgs(lines, since)} ${_q(container)} 2>&1');
+
+const _pick = 'if docker ps -q >/dev/null 2>&1; then D="docker"; else D="sudo -n docker"; fi';
+
+/// Like containerLogsCommand, then keeps printing new lines. A watcher on the
+/// input ends `docker logs -f` as soon as the channel closes.
+String containerFollowCommand(String container, {int lines = 300, String since = ''}) => [
+      _pick,
+      'exec 3<&0',
+      '\$D logs -f ${_logArgs(lines, since)} ${_q(container)} 2>&1 &',
+      r'P=$!',
+      r'( cat <&3 >/dev/null 2>&1; kill $P 2>/dev/null ) >/dev/null 2>&1 &',
+      r'wait $P',
+    ].join('\n');
+
+/// Empty a container's log (same as the desktop app): truncate the
+/// json-file log as the user, with sudo -n, or through a busybox container.
+String containerClearLogsCommand(String container) {
+  final c = _q(container);
+  return [
+    _pick,
+    "T=\$(\$D inspect --format '{{.HostConfig.LogConfig.Type}}' $c) || exit 1",
+    'if [ "\$T" != "json-file" ]; then echo "${_mark}driver \$T"; exit 3; fi',
+    "P=\$(\$D inspect --format '{{.LogPath}}' $c)",
+    '[ -n "\$P" ] || { echo "${_mark}driver none"; exit 3; }',
+    'if { : > "\$P" && rm -f "\$P".*; } 2>/dev/null; then echo "${_mark}cleared"; exit 0; fi',
+    'if sudo -n sh -c \': > "\$1" && rm -f "\$1".*\' sh "\$P" 2>/dev/null; then echo "${_mark}cleared"; exit 0; fi',
+    'if \$D run --rm --network none -v "\$(dirname "\$P")":/hostdeck-logs busybox:latest sh -c \': > "/hostdeck-logs/\$1" && rm -f "/hostdeck-logs/\$1".*\' sh "\$(basename "\$P")" >/dev/null 2>&1; then echo "${_mark}cleared"; exit 0; fi',
+    'echo "${_mark}failed"; exit 4',
+  ].join('\n');
+}
+
+/// What clearing the log did: null when cleared, else a message.
+String? clearLogsProblem(String output) {
+  if (output.contains('${_mark}cleared')) return null;
+  final d = RegExp('${RegExp.escape(_mark)}driver (.*)').firstMatch(output);
+  if (d != null) return 'This container logs to "${d.group(1)!.trim()}", not to a file Docker keeps, so Hostdeck cannot clear it.';
+  return 'Could not clear the log: it needs root on the server, and neither sudo without a password nor a busybox container was available.';
+}
+
+/// Pull the image and, for Compose services, recreate the service when the
+/// image changed (--no-deps). Plain containers are only pulled.
+String containerUpdateCommand(DockerContainer c) {
+  final name = _q(c.name);
+  const newId = r"""NEW=$($D image inspect --format '{{.Id}}' "$IMG" 2>/dev/null)""";
+  final lines = [
+    _pick,
+    "OLD=\$(\$D inspect --format '{{.Image}}' $name) || exit 1",
+    "IMG=\$(\$D inspect --format '{{.Config.Image}}' $name)",
+  ];
+  if (c.isCompose) {
+    final files = c.configFiles.map((f) => '-f ${_q(f)}').join(' ');
+    final args = '-p ${_q(c.project)}${files.isEmpty ? '' : ' $files'}';
+    lines.addAll([
+      r'if $D compose version >/dev/null 2>&1; then C="$D compose"',
+      r'elif command -v docker-compose >/dev/null 2>&1; then case "$D" in sudo*) C="sudo -n docker-compose";; *) C="docker-compose";; esac',
+      'else echo "${_mark}nocompose"; exit 3; fi',
+      'cd ${_q(c.workingDir)} || exit 1',
+      'echo ${_q('\$ docker compose pull ${c.service}')}',
+      '\$C $args pull ${_q(c.service)} 2>&1 || exit \$?',
+      newId,
+      'if [ "\$OLD" = "\$NEW" ]; then echo "${_mark}uptodate"; exit 0; fi',
+      'echo ${_q('\$ docker compose up -d --no-deps ${c.service}')}',
+      '\$C $args up -d --no-deps ${_q(c.service)} 2>&1 || exit \$?',
+      'echo "${_mark}updated"',
+    ]);
+  } else {
+    lines.addAll([
+      r'echo "$ docker pull $IMG"',
+      r'$D pull "$IMG" 2>&1 || exit $?',
+      newId,
+      'if [ "\$OLD" = "\$NEW" ]; then echo "${_mark}uptodate"; exit 0; fi',
+      'echo "${_mark}pulled"',
+    ]);
+  }
+  return lines.join('\n');
+}
+
+/// 'uptodate', 'updated', 'pulled', 'nocompose' or ''.
+String updateOutcome(String output) => RegExp('${RegExp.escape(_mark)}(uptodate|updated|pulled|nocompose)').firstMatch(output)?.group(1) ?? '';
+
+/// Output without Hostdeck's marker lines.
+String withoutMarks(String text) => text.replaceAll(RegExp('${RegExp.escape(_mark)}[^\n]*\n?'), '');
 
 String containerActionCommand(String action, String container) {
   if (!const ['start', 'stop', 'restart'].contains(action)) throw ArgumentError('Unknown action $action');
@@ -68,6 +158,7 @@ class DockerContainer {
     required this.project,
     required this.service,
     required this.workingDir,
+    this.configFiles = const [],
     this.usage,
   });
 
@@ -83,7 +174,12 @@ class DockerContainer {
   final String project;
   final String service;
   final String workingDir;
+
+  /// Compose files the service was started from.
+  final List<String> configFiles;
   final ContainerUsage? usage;
+
+  bool get isCompose => project.isNotEmpty && service.isNotEmpty && workingDir.isNotEmpty;
 
   bool get running => state == 'running';
   String get title => project.isNotEmpty && service.isNotEmpty ? service : name;
@@ -101,6 +197,11 @@ class DockerResult {
   final List<DockerContainer> containers;
 
   bool get ok => status == 'ok';
+}
+
+List<String> _configFiles(String labels) {
+  final m = RegExp(r'(?:^|,)com\.docker\.compose\.project\.config_files=(.*?)(?=,[\w.-]+=|$)').firstMatch(labels);
+  return m == null ? const [] : m.group(1)!.split(',').map((f) => f.trim()).where((f) => f.isNotEmpty).toList();
 }
 
 String _label(String labels, String key) {
@@ -191,6 +292,7 @@ DockerResult parseDocker(String text) {
       project: _label(labels, 'com.docker.compose.project'),
       service: _label(labels, 'com.docker.compose.service'),
       workingDir: _label(labels, 'com.docker.compose.project.working_dir'),
+      configFiles: _configFiles(labels),
       usage: stats[name] ?? stats[id.substring(0, id.length.clamp(0, 12))],
     ));
   }
