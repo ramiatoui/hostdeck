@@ -363,7 +363,7 @@ function applyTheme() {
   const t = state.settings.theme;
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
-  for (const v of Object.values(state.views)) if (v.shell) v.shell.term.options.theme = termTheme();
+  for (const v of Object.values(state.views)) for (const sh of shellsOf(v)) sh.term.options.theme = termTheme();
 }
 
 // ---------------------------------------------------------------------------
@@ -430,7 +430,7 @@ async function deleteServer(s) {
   if (!ok) return;
   try {
     const v = state.views[s.id];
-    if (v && v.shell) { v.shell.term.dispose(); }
+    if (v) for (const sh of shellsOf(v)) { if (!sh.exited && sh.shellId) api.call('shell:close', sh.shellId).catch(() => null); sh.term.dispose(); }
     if (v && v.browser && v.browser.wrap) v.browser.wrap.remove();
     delete state.views[s.id];
     await api.call('servers:delete', s.id);
@@ -530,10 +530,10 @@ function renderMain() {
   main.append(
     h('header', { class: 'host-head', id: 'host-head' }),
     h('div', { class: 'tabs', role: 'tablist' },
-      ['run', 'terminal', 'files', 'browser'].map((t, i) => h('button', {
+      ['run', 'terminal', 'files', 'browser', 'docker'].map((t, i) => h('button', {
         class: 'tab', role: 'tab', 'aria-selected': String(v.tab === t),
         onclick: () => setTab(t),
-      }, { run: 'Run', terminal: 'Terminal', files: 'Files', browser: 'Browser' }[t], h('kbd', null, `${MOD}${isMac ? '' : '+'}${i + 1}`)))),
+      }, { run: 'Run', terminal: 'Terminal', files: 'Files', browser: 'Browser', docker: 'Docker' }[t], h('kbd', null, `${MOD}${isMac ? '' : '+'}${i + 1}`)))),
     h('section', { class: 'pane', id: 'pane' }),
   );
   renderHeader();
@@ -560,7 +560,8 @@ function renderHeader() {
       h('div', { class: 'title-row' },
         h('h1', null, s.name),
         s.group ? h('span', { class: 'group-chip', title: `Group: ${s.group}` }, s.group) : null),
-      h('div', { class: 'addr' }, `${s.username}@${s.host}:${s.port}`, jump ? h('span', { class: 'muted' }, `  via ${jump.name}`) : null)),
+      h('div', { class: 'addr' }, `${s.username}@${s.host}:${s.port}`, jump ? h('span', { class: 'muted' }, `  via ${jump.name}`) : null,
+        s.startDir ? h('button', { class: 'app-dir', title: 'App folder: open it in Files', onclick: () => { setTab('files'); loadDir(s.id, s.startDir); } }, s.startDir) : null)),
     h('div', {
       class: 'health', id: 'health', hidden: true, role: 'button', tabindex: '0',
       onclick: () => refreshHealth(s.id, true),
@@ -674,6 +675,7 @@ function renderPane() {
   if (v.tab === 'run') renderRun(pane);
   else if (v.tab === 'terminal') renderTerminal(pane);
   else if (v.tab === 'files') renderFiles(pane);
+  else if (v.tab === 'docker') renderDocker(pane);
   else renderBrowser(pane);
   placeBrowsers();
 }
@@ -803,7 +805,8 @@ async function runCommand(preset) {
     if (!ok) return;
   }
 
-  const run = { runId: crypto.randomUUID(), command, cwd: v.cwd.trim(), running: true, startedAt: Date.now(), size: 0 };
+  const srv = serverById(id);
+  const run = { runId: crypto.randomUUID(), command, cwd: v.cwd.trim() || (srv && srv.startDir) || '', running: true, startedAt: Date.now(), size: 0 };
   makeRunEl(run);
   runsById.set(run.runId, run);
   v.runs.unshift(run);
@@ -821,7 +824,7 @@ async function runCommand(preset) {
     run.error = err.code === 'CANCELLED' ? 'Connection cancelled' : err.message;
     updateRunFoot(run);
   } finally {
-    const busy = v.runs.some((r) => r.running) || v.shell || v.editor || (v.browser && v.browser.wv && !v.browser.start);
+    const busy = v.runs.some((r) => r.running) || anyShellOpen(v) || v.editor || (v.browser && v.browser.wv && !v.browser.start);
     if (!wasConnected && !v.keepOpen && !busy && statusOf(id) === 'connected') await disconnect(id);
     if (state.selected === id && v.tab === 'run') {
       const btn = document.getElementById('run-btn');
@@ -862,33 +865,68 @@ function termTheme() {
   return { background: g('--sunken'), foreground: g('--text'), cursor: g('--amber'), cursorAccent: g('--sunken'), selectionBackground: 'rgba(242,185,80,0.3)' };
 }
 
+// A server can have several terminal sessions: its own shell, and shells
+// inside Docker containers. They show as small tabs above the terminal.
+
+function shellsOf(v) {
+  if (!v.shells) v.shells = [];
+  return v.shells;
+}
+
+function activeShell(v) {
+  const list = shellsOf(v);
+  return list.find((s) => s.key === v.activeShell) || list[list.length - 1] || null;
+}
+
+function anyShellOpen(v) {
+  return shellsOf(v).some((s) => !s.exited);
+}
+
 function renderTerminal(pane) {
   const id = state.selected;
   const v = view(id);
   const st = statusOf(id);
+  const list = shellsOf(v);
 
-  if (!v.shell) {
+  if (!list.length) {
     pane.append(h('div', { class: 'empty' }, h('div', { class: 'empty-inner' },
       h('h2', null, 'Interactive terminal'),
-      h('p', null, 'A full shell on the server, for editors like vim, long-running tasks and anything that needs input.'),
+      h('p', null, 'A full shell on the server, for editors like vim, long-running tasks and anything that needs input. Open a shell inside a container from the Docker tab.'),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', disabled: st === 'connecting', onclick: () => openShell(id) }, st === 'connected' ? 'Open terminal' : 'Connect and open terminal')))));
     return;
   }
+  const cur = activeShell(v);
+  const sessionTabs = h('div', { class: 'term-tabs', role: 'tablist', 'aria-label': 'Terminal sessions' },
+    list.map((s) => h('div', { class: `term-tab${s === cur ? ' on' : ''}${s.exited ? ' ended' : ''}` },
+      h('button', { class: 'term-tab-name', role: 'tab', 'aria-selected': String(s === cur), title: s.container ? `Shell in container ${s.container}` : 'Shell on the server', onclick: () => { v.activeShell = s.key; renderPane(); } },
+        s.container ? icon(DOCKER_ICON) : null, s.title),
+      h('button', { class: 'term-tab-x', 'aria-label': `Close ${s.title}`, title: 'Close', onclick: () => closeShellSession(id, s) }, '×'))),
+    h('button', { class: 'icon-btn term-add', title: 'New server shell', 'aria-label': 'New server shell', onclick: () => openShell(id) }, '+'));
   pane.append(
     h('div', { class: 'term-bar' },
-      h('span', null, v.shell.exited ? 'Session ended.' : 'Session open. The connection stays up while the terminal is open.'),
+      sessionTabs,
       h('span', { class: 'spacer' }),
-      v.shell.exited
-        ? h('button', { class: 'btn small', onclick: () => { v.shell.term.dispose(); v.shell = null; openShell(id); } }, 'Start new session')
-        : h('button', { class: 'btn small', onclick: () => api.call('shell:close', v.shell.shellId) }, 'End session')),
-    h('div', { class: 'term-wrap' }, v.shell.el),
+      cur.exited
+        ? h('button', { class: 'btn small', onclick: () => { closeShellSession(id, cur, true); openShell(id, { container: cur.container }); } }, 'Start new session')
+        : h('button', { class: 'btn small', onclick: () => api.call('shell:close', cur.shellId) }, 'End session')),
+    h('div', { class: 'term-wrap' }, cur.el),
   );
-  requestAnimationFrame(() => { fitShell(v); v.shell.term.focus(); });
+  requestAnimationFrame(() => { fitShell(v); cur.term.focus(); });
 }
 
 const shellsById = new Map();
 
-async function openShell(id) {
+function closeShellSession(id, s, quiet = false) {
+  const v = view(id);
+  if (!s.exited && s.shellId) api.call('shell:close', s.shellId).catch(() => null);
+  if (s.shellId) shellsById.delete(s.shellId);
+  s.term.dispose();
+  v.shells = shellsOf(v).filter((x) => x !== s);
+  if (v.activeShell === s.key) v.activeShell = v.shells.length ? v.shells[v.shells.length - 1].key : null;
+  if (!quiet && state.selected === id && v.tab === 'terminal') renderPane();
+}
+
+async function openShell(id, { container = '' } = {}) {
   const v = view(id);
   try {
     await connect(id);
@@ -897,14 +935,21 @@ async function openShell(id) {
   const term = new Terminal({ fontFamily: "'IBM Plex Mono', monospace", fontSize: 13, lineHeight: 1.2, cursorBlink: true, scrollback: 5000, theme: termTheme(), allowProposedApi: false });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  v.shell = { shellId: null, term, fit, el, exited: false };
-  if (state.selected === id) renderPane();
+  const sameName = shellsOf(v).filter((s) => s.container === container).length;
+  const base = container || 'Shell';
+  const s = { key: `t${Date.now()}${Math.random().toString(36).slice(2, 6)}`, title: sameName ? `${base} ${sameName + 1}` : base, container, shellId: null, term, fit, el, exited: false };
+  shellsOf(v).push(s);
+  v.activeShell = s.key;
+  if (state.selected === id) {
+    if (v.tab !== 'terminal') setTab('terminal');
+    else renderPane();
+  }
   term.open(el);
   try { fit.fit(); } catch (_) { /* not visible yet */ }
   try {
-    const { shellId } = await api.call('shell:open', id, { cols: term.cols, rows: term.rows });
-    v.shell.shellId = shellId;
-    shellsById.set(shellId, v);
+    const { shellId } = await api.call('shell:open', id, { cols: term.cols, rows: term.rows, container });
+    s.shellId = shellId;
+    shellsById.set(shellId, { v, s });
     term.onData((d) => api.writeShell(shellId, d));
     term.onResize(({ cols, rows }) => api.call('shell:resize', shellId, cols, rows));
     term.attachCustomKeyEventHandler((e) => {
@@ -921,16 +966,15 @@ async function openShell(id) {
     });
     term.focus();
   } catch (err) {
-    showError(err, 'Could not open a terminal');
-    term.dispose();
-    v.shell = null;
-    if (state.selected === id) renderPane();
+    showError(err, container ? `Could not open a shell in ${container}` : 'Could not open a terminal');
+    closeShellSession(id, s);
   }
 }
 
 function fitShell(v) {
-  if (!v.shell || !v.shell.el.isConnected) return;
-  try { v.shell.fit.fit(); } catch (_) { /* hidden */ }
+  const s = activeShell(v);
+  if (!s || !s.el.isConnected) return;
+  try { s.fit.fit(); } catch (_) { /* hidden */ }
 }
 window.addEventListener('resize', () => {
   const v = state.views[state.selected];
@@ -938,17 +982,270 @@ window.addEventListener('resize', () => {
 });
 
 api.on('shell:data', ({ shellId, data }) => {
-  const v = shellsById.get(shellId);
-  if (v && v.shell) v.shell.term.write(data);
+  const e = shellsById.get(shellId);
+  if (e) e.s.term.write(data);
 });
 api.on('shell:exit', ({ shellId }) => {
-  const v = shellsById.get(shellId);
+  const e = shellsById.get(shellId);
   shellsById.delete(shellId);
-  if (!v || !v.shell) return;
-  v.shell.exited = true;
-  v.shell.term.write('\r\n\x1b[2m[session ended]\x1b[0m\r\n');
-  if (state.views[state.selected] === v && v.tab === 'terminal') renderPane();
+  if (!e) return;
+  e.s.exited = true;
+  e.s.term.write('\r\n\x1b[2m[session ended]\x1b[0m\r\n');
+  if (state.views[state.selected] === e.v && e.v.tab === 'terminal') renderPane();
 });
+
+// ---------------------------------------------------------------------------
+// Docker tab: containers on the server with health and resource use, grouped
+// by Compose project. Shell opens a terminal inside a container.
+
+const DOCKER_ICON = '<rect x="3" y="11" width="5" height="5" rx="0.8"/><rect x="9.5" y="11" width="5" height="5" rx="0.8"/><rect x="16" y="11" width="5" height="5" rx="0.8"/><rect x="9.5" y="4.5" width="5" height="5" rx="0.8"/><path d="M3 19.5h18"/>';
+const DOCKER_STALE_MS = 15000;
+const DOCKER_AUTO_MS = 10000;
+
+function dockerState(id) {
+  const v = view(id);
+  if (!v.docker) v.docker = { data: null, loading: false, error: '', at: 0, filter: '', showStopped: true, auto: false, busy: {} };
+  return v.docker;
+}
+
+async function loadDocker(id, { connectFirst = false } = {}) {
+  const d = dockerState(id);
+  if (d.loading) return;
+  if (statusOf(id) !== 'connected') {
+    if (!connectFirst) return;
+    try { await connect(id); } catch (_) { return; }
+  }
+  d.loading = true;
+  d.error = '';
+  refreshDockerPane(id);
+  try {
+    d.data = await api.call('docker:list', id);
+    d.at = Date.now();
+  } catch (err) {
+    d.error = err.message;
+  } finally {
+    d.loading = false;
+    refreshDockerPane(id);
+  }
+}
+
+function refreshDockerPane(id) {
+  if (state.selected === id && view(id).tab === 'docker') renderPane();
+}
+
+// Auto-refresh only while the Docker tab of the selected server is visible.
+setInterval(() => {
+  const id = state.selected;
+  if (!id || document.visibilityState !== 'visible') return;
+  const v = state.views[id];
+  if (!v || v.tab !== 'docker' || !v.docker || !v.docker.auto) return;
+  if (statusOf(id) === 'connected' && Date.now() - v.docker.at >= DOCKER_AUTO_MS) loadDocker(id);
+}, 2000);
+
+function containerTone(c) {
+  if (c.health === 'unhealthy') return 'bad';
+  if (c.state === 'running' && c.health === 'starting') return 'warn';
+  if (c.state === 'running') return 'ok';
+  if (c.state === 'restarting' || c.state === 'paused') return 'warn';
+  if (c.state === 'exited' && !/^Exited \(0\)/.test(c.status)) return 'bad';
+  return 'off';
+}
+
+function usageBar(percent) {
+  const p = Math.max(0, Math.min(100, percent || 0));
+  return h('span', { class: `bar${p >= 90 ? ' hot' : p >= 80 ? ' warm' : ''}`, 'aria-hidden': 'true' }, h('i', { style: { width: `${p}%` } }));
+}
+
+async function dockerAction(id, c, action) {
+  if (action !== 'start') {
+    const verb = action === 'stop' ? 'Stop' : 'Restart';
+    const ok = await confirmDialog({
+      title: `${verb} ${c.name}?`,
+      desc: action === 'stop'
+        ? 'The container stops until you start it again. Anything it serves is offline meanwhile.'
+        : 'The container stops and starts again. Anything it serves is offline for a moment.',
+      confirm: verb,
+      danger: action === 'stop',
+    });
+    if (!ok) return;
+  }
+  const d = dockerState(id);
+  d.busy[c.id] = action;
+  refreshDockerPane(id);
+  try {
+    await api.call('docker:action', id, action, c.name || c.id);
+    toast(`${c.name}: ${action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'}.`);
+  } catch (err) {
+    showError(err, `Could not ${action} ${c.name}`);
+  } finally {
+    delete d.busy[c.id];
+    loadDocker(id);
+  }
+}
+
+async function showLogs(id, c) {
+  let lines = 300;
+  const pre = h('pre', { class: 'logs mono', tabindex: '0' }, 'Loading…');
+  const linesSel = h('select', { 'aria-label': 'Lines', onchange: () => { lines = Number(linesSel.value); load(); } },
+    [100, 300, 1000, 5000].map((n) => h('option', { value: String(n), selected: n === lines }, `Last ${n} lines`)));
+  const load = async () => {
+    pre.textContent = 'Loading…';
+    try {
+      const text = await api.call('docker:logs', id, c.name || c.id, lines);
+      pre.textContent = text.trim() ? text : 'No log output.';
+      pre.scrollTop = pre.scrollHeight;
+    } catch (err) {
+      pre.textContent = err.message;
+    }
+  };
+  const m = openModal({
+    title: `Logs: ${c.name}`,
+    wide: true,
+    body: h('div', null, h('div', { class: 'inline', style: { marginBottom: '10px', gap: '8px' } }, linesSel,
+      h('button', { class: 'btn small', onclick: load }, 'Refresh'),
+      h('button', { class: 'btn small', onclick: () => { navigator.clipboard.writeText(pre.textContent); toast('Logs copied.'); } }, 'Copy')), pre),
+    foot: [h('button', { class: 'btn primary', onclick: () => m.close() }, 'Close')],
+  });
+  load();
+}
+
+function portChips(id, c) {
+  return c.ports.filter((p) => p.published && p.proto === 'tcp').map((p) => h('button', {
+    class: 'chip mono',
+    title: `Open http://localhost:${p.hostPort} in the Browser tab (port ${p.hostPort} on the server goes to ${p.port} in the container)`,
+    onclick: () => { setTab('browser'); goTo(id, `localhost:${p.hostPort}`); },
+  }, p.hostPort === p.port ? String(p.port) : `${p.hostPort}→${p.port}`));
+}
+
+function containerRow(id, c, server) {
+  const d = dockerState(id);
+  const tone = containerTone(c);
+  const running = c.state === 'running';
+  const busy = d.busy[c.id];
+  const u = c.usage;
+  const more = h('button', { class: 'icon-btn', title: 'More', 'aria-label': `More actions for ${c.name}`, disabled: Boolean(busy) }, icon(ICONS.more || '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'));
+  more.addEventListener('click', () => showMenu(more, [
+    running ? { label: 'Restart', run: () => dockerAction(id, c, 'restart') } : { label: 'Start', run: () => dockerAction(id, c, 'start') },
+    ...(running ? [{ label: 'Stop', danger: true, run: () => dockerAction(id, c, 'stop') }] : []),
+    '-',
+    { label: 'Copy container ID', run: () => { navigator.clipboard.writeText(c.id); toast('Container ID copied.'); } },
+    { label: 'Copy name', run: () => { navigator.clipboard.writeText(c.name); toast('Name copied.'); } },
+  ]));
+  const healthBadge = c.health ? h('span', { class: `badge ${c.health === 'healthy' ? 'ok' : c.health === 'unhealthy' ? 'bad' : 'warn'}` }, c.health) : null;
+  const statusText = c.status.replace(/\s*\((healthy|unhealthy|health: starting)\)/i, '');
+  return h('div', { class: `ctr tone-${tone}`, role: 'row' },
+    h('span', { class: 'ctr-dot', title: c.state, 'aria-label': c.state }),
+    h('div', { class: 'ctr-name', role: 'cell' },
+      h('strong', null, c.service && c.project ? c.service : c.name),
+      h('span', { class: 'mono muted' }, c.image)),
+    h('div', { class: 'ctr-status', role: 'cell' }, busy ? h('span', { class: 'muted' }, `${busy === 'start' ? 'Starting' : busy === 'stop' ? 'Stopping' : 'Restarting'}…`) : [statusText, ' ', healthBadge]),
+    h('div', { class: 'ctr-num', role: 'cell', title: 'CPU, share of one core' }, running && u && u.cpu !== null ? [h('span', { class: 'mono' }, `${u.cpu.toFixed(1)}%`)] : h('span', { class: 'muted' }, '–')),
+    h('div', { class: 'ctr-num', role: 'cell', title: u ? `Memory ${u.memUsage}` : '' }, running && u && u.memPercent !== null
+      ? [h('span', { class: 'mono' }, (u.memUsage || '').split('/')[0].trim()), usageBar(u.memPercent)]
+      : h('span', { class: 'muted' }, '–')),
+    h('div', { class: 'ctr-ports', role: 'cell' }, portChips(id, c)),
+    h('div', { class: 'ctr-actions', role: 'cell' },
+      h('button', { class: 'btn small', disabled: !running || Boolean(busy), title: running ? `Open a shell inside ${c.name}` : 'Start the container to open a shell', onclick: () => openShell(id, { container: c.name || c.id }) }, 'Shell'),
+      h('button', { class: 'btn small', onclick: () => showLogs(id, c) }, 'Logs'),
+      more));
+}
+
+function renderDocker(pane) {
+  const id = state.selected;
+  const server = serverById(id);
+  const d = dockerState(id);
+  const st = statusOf(id);
+
+  if (st !== 'connected' && !d.data) {
+    pane.append(h('div', { class: 'empty' }, h('div', { class: 'empty-inner' },
+      h('h2', null, 'Docker containers'),
+      h('p', null, 'See every container on the server with its health, CPU and memory, read its logs, and open a shell inside it.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn primary', disabled: st === 'connecting', onclick: () => loadDocker(id, { connectFirst: true }) }, 'Connect and list containers')))));
+    return;
+  }
+  if (st === 'connected' && !d.loading && (!d.data || Date.now() - d.at > DOCKER_STALE_MS) && !d.error) {
+    setTimeout(() => loadDocker(id), 0);
+  }
+
+  const data = d.data;
+  const all = data && data.status === 'ok' ? data.containers : [];
+  const running = all.filter((c) => c.state === 'running').length;
+  const unhealthy = all.filter((c) => c.health === 'unhealthy').length;
+  const stopped = all.length - running;
+
+  const filter = h('input', {
+    type: 'search', class: 'mono-input', placeholder: 'Filter containers', value: d.filter, 'aria-label': 'Filter containers',
+    oninput: () => { d.filter = filter.value; drawList(); },
+  });
+  const showStopped = h('input', { type: 'checkbox', checked: d.showStopped, onchange: () => { d.showStopped = showStopped.checked; drawList(); } });
+  const auto = h('input', { type: 'checkbox', checked: d.auto, onchange: () => { d.auto = auto.checked; } });
+  const when = d.at ? new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+
+  pane.append(h('div', { class: 'docker-bar' },
+    h('button', { class: 'btn small', disabled: d.loading || st === 'connecting', onclick: () => loadDocker(id, { connectFirst: true }) }, d.loading ? 'Refreshing…' : 'Refresh'),
+    h('span', { class: 'muted docker-when' }, d.loading ? '' : when ? `Updated ${when}` : ''),
+    data && data.status === 'ok' ? h('span', { class: 'docker-sum' },
+      h('span', { class: 'pill ok' }, `${running} running`),
+      stopped ? h('span', { class: 'pill' }, `${stopped} stopped`) : null,
+      unhealthy ? h('span', { class: 'pill bad' }, `${unhealthy} unhealthy`) : null) : null,
+    h('span', { class: 'spacer' }),
+    h('label', { class: 'check' }, auto, 'Auto-refresh'),
+    h('label', { class: 'check' }, showStopped, 'Show stopped'),
+    filter));
+
+  const list = h('div', { class: 'docker-list' });
+  pane.append(list);
+
+  function drawList() {
+    list.textContent = '';
+    if (d.error) {
+      list.append(h('p', { class: 'relay-state bad', style: { margin: '16px' } }, d.error));
+      return;
+    }
+    if (!data) {
+      list.append(h('p', { class: 'muted', style: { margin: '16px' } }, 'Reading containers…'));
+      return;
+    }
+    if (data.status !== 'ok') {
+      list.append(h('div', { class: 'empty' }, h('div', { class: 'empty-inner' },
+        h('h2', null, data.status === 'missing' ? 'Docker not found' : 'No access to Docker'),
+        h('p', null, data.message),
+        data.detail ? h('p', { class: 'mono muted', style: { fontSize: '12px' } }, data.detail) : null)));
+      return;
+    }
+    const q = d.filter.trim().toLowerCase();
+    const shown = all.filter((c) => (d.showStopped || c.state === 'running')
+      && (!q || `${c.name} ${c.image} ${c.project} ${c.service}`.toLowerCase().includes(q)));
+    if (!all.length) {
+      list.append(h('p', { class: 'muted', style: { margin: '16px' } }, 'No containers on this server.'));
+      return;
+    }
+    if (!shown.length) {
+      list.append(h('p', { class: 'muted', style: { margin: '16px' } }, 'No containers match.'));
+      return;
+    }
+    const groups = new Map();
+    for (const c of shown) {
+      const key = c.project || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(c);
+    }
+    const keys = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+    const appDir = server && server.startDir ? server.startDir.replace(/\/+$/, '') : '';
+    for (const key of keys) {
+      const items = groups.get(key);
+      const dir = items.find((c) => c.workingDir) ? items.find((c) => c.workingDir).workingDir : '';
+      const isApp = appDir && dir && dir.replace(/\/+$/, '') === appDir;
+      list.append(h('div', { class: 'ctr-group' },
+        h('div', { class: 'ctr-group-head' },
+          h('strong', null, key || 'Other containers'),
+          isApp ? h('span', { class: 'badge ok' }, 'App folder') : null,
+          dir ? h('button', { class: 'text-btn mono', title: 'Open this folder in Files', onclick: () => { setTab('files'); loadDir(id, dir); } }, dir) : null),
+        h('div', { class: 'ctr-table', role: 'table', 'aria-label': key || 'Other containers' }, items.map((c) => containerRow(id, c, server)))));
+    }
+  }
+  drawList();
+}
 
 // ---------------------------------------------------------------------------
 // Browser tab: web pages loaded through the server's SSH connection.
@@ -1426,7 +1723,7 @@ api.on('zoom', ({ target, percent }) => {
 api.on('browser:key', ({ serverId, action }) => {
   if (state.selected !== serverId) return;
   const b = state.views[serverId] && state.views[serverId].browser;
-  if (action.startsWith('tab')) return setTab(['run', 'terminal', 'files', 'browser'][Number(action.slice(3)) - 1]);
+  if (action.startsWith('tab')) return setTab(['run', 'terminal', 'files', 'browser', 'docker'][Number(action.slice(3)) - 1]);
   if (!b || !b.wv) return;
   if (action === 'focus') return toggleFocusMode();
   if (action === 'address') { const a = document.getElementById('address'); if (a) a.focus(); }
@@ -2025,12 +2322,11 @@ async function editServer(existing) {
     field('Username', text('username', { placeholder: 'ubuntu', class: 'mono-input' })),
     h('div', { class: 'field' }, h('span', null, 'Sign in with'), seg),
     authBox,
+    field('App folder', text('startDir', { placeholder: '/var/www/myapp', class: 'mono-input' }), 'Where your app lives on the server. Files opens here, new terminals and commands start here, and the Docker tab marks its Compose project.'),
     h('details', { class: 'more' },
       h('summary', null, 'More options'),
       field('Jump host', jump, 'Connect through another saved server (bastion), like ProxyJump.'),
-      h('div', { class: 'row c2' },
-        field('Start folder', text('startDir', { placeholder: '/var/www', class: 'mono-input' }), 'Used by Files and new terminals.'),
-        field('Keepalive (seconds)', (() => { const el = h('input', { type: 'number', min: 0, value: s.keepAlive ?? 30 }); form.keepAlive = el; return el; })(), '0 turns it off.')),
+      field('Keepalive (seconds)', (() => { const el = h('input', { type: 'number', min: 0, value: s.keepAlive ?? 30 }); form.keepAlive = el; return el; })(), '0 turns it off.'),
       h('div', { class: 'field' }, h('span', null, 'Color'), swatches),
       field('Notes', (() => { const el = h('textarea', { style: { fontFamily: 'var(--sans)', fontSize: '13px', height: '70px' } }); el.value = s.notes || ''; form.notes = el; return el; })()),
       h('label', { class: 'check' }, legacy, 'Allow legacy algorithms (for old servers and network devices)')),
@@ -2726,9 +3022,9 @@ document.addEventListener('keydown', (e) => {
     const box = document.getElementById('file-search');
     if (box) { e.preventDefault(); box.focus(); box.select(); }
   }
-  if (state.selected && ['1', '2', '3', '4'].includes(e.key) && !e.shiftKey) {
+  if (state.selected && ['1', '2', '3', '4', '5'].includes(e.key) && !e.shiftKey) {
     e.preventDefault();
-    setTab(['run', 'terminal', 'files', 'browser'][Number(e.key) - 1]);
+    setTab(['run', 'terminal', 'files', 'browser', 'docker'][Number(e.key) - 1]);
   }
 });
 

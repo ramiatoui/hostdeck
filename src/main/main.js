@@ -530,6 +530,9 @@ function registerIpc() {
   handle('exec:run', (serverId, command, opts) => ssh.exec(serverId, command, opts));
   handle('exec:cancel', (runId) => ssh.cancelExec(runId));
   handle('shell:open', (serverId, size) => ssh.openShell(serverId, size));
+  handle('docker:list', (serverId) => ssh.docker(serverId));
+  handle('docker:action', (serverId, action, container) => ssh.dockerAction(serverId, action, container));
+  handle('docker:logs', (serverId, container, lines) => ssh.dockerLogs(serverId, container, lines));
   handle('shell:resize', (shellId, cols, rows) => ssh.resizeShell(shellId, cols, rows));
   handle('shell:close', (shellId) => ssh.closeShell(shellId));
   ipcMain.on('shell:write', (_e, shellId, data) => { if (!appLock.locked) ssh.writeShell(shellId, data); });
@@ -653,7 +656,7 @@ app.on('web-contents-created', (_e, contents) => {
       else if ((mod && !input.shift && key === 'r') || input.key === 'F5') action = 'reload';
       else if (input.alt && input.key === 'ArrowLeft') action = 'back';
       else if (input.alt && input.key === 'ArrowRight') action = 'forward';
-      else if (mod && !input.shift && ['1', '2', '3', '4'].includes(input.key)) action = `tab${input.key}`;
+      else if (mod && !input.shift && ['1', '2', '3', '4', '5'].includes(input.key)) action = `tab${input.key}`;
       else if (mod && input.shift && key === 'f') action = 'focus';
       else if (mod && input.shift && key === 'l') {
         event.preventDefault();

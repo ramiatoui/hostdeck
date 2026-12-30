@@ -11,6 +11,7 @@ const { expandHome } = require('./sshconfig');
 const { startSocksServer } = require('./socks');
 const { parseListeningPorts, LIST_PORTS_COMMAND } = require('./ports');
 const { HEALTH_COMMAND, parseHealth } = require('./health');
+const docker = require('./docker');
 
 const MAX_EDIT_BYTES = 5 * 1024 * 1024;
 const MAX_JUMP_DEPTH = 5;
@@ -488,6 +489,40 @@ class SshManager extends EventEmitter {
     return parseHealth(await this.capture(serverId, HEALTH_COMMAND));
   }
 
+  /** Docker containers with state, health and usage (see docker.js). */
+  async docker(serverId) {
+    return docker.parseDocker(await this.capture(serverId, docker.DOCKER_COMMAND));
+  }
+
+  /** Start, stop or restart a container. Resolves with the command's output. */
+  async dockerAction(serverId, action, container) {
+    const { out, err, code } = await this.captureAll(serverId, docker.actionCommand(action, container));
+    if (code !== 0) throw new Error((err || out).trim() || `docker ${action} failed`);
+    return out;
+  }
+
+  /** The last lines of a container's log. */
+  dockerLogs(serverId, container, lines = 300) {
+    return this.capture(serverId, docker.logsCommand(container, lines));
+  }
+
+  /** Like capture, with stderr and the exit code. */
+  captureAll(serverId, command) {
+    const client = this._client(serverId);
+    return new Promise((resolve, reject) => {
+      client.exec(command, (err, stream) => {
+        if (err) return reject(friendlyError(err));
+        const out = [];
+        const errOut = [];
+        let code = null;
+        stream.on('data', (d) => out.push(d));
+        stream.stderr.on('data', (d) => errOut.push(d));
+        stream.on('exit', (c) => { code = c; });
+        stream.on('close', () => resolve({ out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(errOut).toString('utf8'), code }));
+      });
+    });
+  }
+
   /** Run a command and return its stdout, without adding it to history. */
   capture(serverId, command) {
     const client = this._client(serverId);
@@ -555,12 +590,16 @@ class SshManager extends EventEmitter {
 
   // ---- interactive shell -------------------------------------------------
 
-  openShell(serverId, { cols = 80, rows = 24 } = {}) {
+  /**
+   * Open an interactive terminal: the user's shell, or with `container` a
+   * shell inside that Docker container.
+   */
+  openShell(serverId, { cols = 80, rows = 24, container = '' } = {}) {
     const client = this._client(serverId);
     const server = this.store.getServer(serverId);
     const shellId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-      client.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
+      const attach = (err, stream) => {
         if (err) return reject(friendlyError(err));
         const dec = new StringDecoder('utf8');
         this.shells.set(shellId, { stream, serverId });
@@ -569,9 +608,12 @@ class SshManager extends EventEmitter {
         stream.on('close', () => {
           if (this.shells.delete(shellId)) this.emit('shell:exit', { shellId });
         });
-        if (server && server.startDir) stream.write(`cd ${shellQuote(server.startDir)}\n`);
+        if (!container && server && server.startDir) stream.write(`cd ${shellQuote(server.startDir)}\n`);
         resolve({ shellId });
-      });
+        return null;
+      };
+      if (container) client.exec(docker.shellCommand(container), { pty: { term: 'xterm-256color', cols, rows } }, attach);
+      else client.shell({ term: 'xterm-256color', cols, rows }, attach);
     });
   }
 
