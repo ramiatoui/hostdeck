@@ -32,7 +32,10 @@ class AutoPrompter implements Prompter {
 }
 
 Future<({String out, String err, int? code})> run(SSHClient c, String command) async {
-  final r = await c.runWithResult(command);
+  final r = await c.runWithResult(command).timeout(
+        const Duration(seconds: 60),
+        onTimeout: () => throw TimeoutException('No answer within 60 s to: ${command.length > 300 ? '${command.substring(0, 300)}…' : command}'),
+      );
   return (out: utf8.decode(r.stdout), err: utf8.decode(r.stderr), code: r.exitCode);
 }
 
@@ -101,7 +104,7 @@ void main() {
       expect(ibuf.toString(), contains('in-hostdeck-ci-box-42'));
       expect(ibuf.toString(), contains('24 90'));
       // Follow the log, then stop: `docker logs -f` ends on the computer.
-      final follow = await lan.client.execute(containerFollowCommand('hostdeck-ci-box', lines: 10));
+      final follow = await lan.client.execute(containerFollowCommand('hostdeck-ci-box', lines: 10)).timeout(const Duration(seconds: 30));
       final fbuf = StringBuffer();
       final fsub = follow.stdout.listen((d) => fbuf.write(utf8.decode(d, allowMalformed: true)));
       for (var i = 0; i < 50 && !fbuf.toString().contains('hostdeck ci box ready'); i++) {
@@ -109,7 +112,7 @@ void main() {
       }
       expect(fbuf.toString(), contains('hostdeck ci box ready'));
       follow.close();
-      await fsub.cancel();
+      await fsub.cancel().timeout(const Duration(seconds: 10), onTimeout: () => throw TimeoutException('stdout subscription did not cancel'));
       var left = '';
       for (var i = 0; i < 30; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 200));

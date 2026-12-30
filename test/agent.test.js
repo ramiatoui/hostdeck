@@ -208,6 +208,56 @@ test('commands: exit codes, stderr and a real terminal with resize', { skip: pos
   }
 });
 
+test('closing a command channel stops everything the command started', { skip: posixOnly }, async () => {
+  const ctx = await setup();
+  try {
+    const { client } = await pair(ctx);
+    const dir = tempDir('hostdeck-agent-kill-');
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (_) { return false; } };
+    const pidOf = async (file) => {
+      for (let i = 0; i < 50; i++) {
+        if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim()) return Number(fs.readFileSync(file, 'utf8'));
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      throw new Error(`no pid in ${file}`);
+    };
+    const openAndClose = (command, pidFile) => new Promise((resolve, reject) => {
+      client.exec(command, async (err, stream) => {
+        if (err) return reject(err);
+        stream.on('data', () => {});
+        stream.stderr.on('data', () => {});
+        try {
+          const pid = await pidOf(pidFile);
+          const closed = new Promise((r) => stream.on('close', r));
+          stream.close();
+          await closed;
+          resolve(pid);
+        } catch (e) { reject(e); }
+        return null;
+      });
+    });
+    // A background job holding the output open, like `docker logs -f &`.
+    const bg = await openAndClose(`sleep 300 & echo $! > ${dir}/bg.pid; wait`, path.join(dir, 'bg.pid'));
+    // The follow pattern: a watcher that ends the job when input closes.
+    const watched = await openAndClose(`exec 3<&0; sleep 301 & P=$!; echo $P > ${dir}/w.pid; ( cat <&3 >/dev/null 2>&1; kill $P 2>/dev/null ) >/dev/null 2>&1 & wait $P`, path.join(dir, 'w.pid'));
+    let left = [bg, watched];
+    for (let i = 0; i < 30 && left.some(alive); i++) await new Promise((r) => setTimeout(r, 100));
+    left = left.filter(alive);
+    for (const pid of left) try { process.kill(pid); } catch (_) { /* gone */ }
+    assert.deepStrictEqual(left, [], 'background processes were stopped');
+
+    // A job left running on purpose survives a command that finished.
+    const kept = await run(client, `nohup sleep 302 >/dev/null 2>&1 & echo $!`);
+    const keptPid = Number(kept.out.trim());
+    await new Promise((r) => setTimeout(r, 600));
+    assert.ok(alive(keptPid), 'nohup job keeps running');
+    process.kill(keptPid);
+    client.end();
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
 test('copying servers to the phone needs approval and includes secrets', { skip: posixOnly }, async () => {
   let allow = false;
   const ctx = await setup({ approve: async (kind) => (kind === 'pair' ? true : allow) });

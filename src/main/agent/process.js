@@ -111,17 +111,32 @@ function attach(stream, { command = null, pty = null, windowsShell } = {}) {
 
   // Without a terminal: plain pipes (commands, or a basic shell when node-pty
   // is not available).
-  const child = spawn(shell.file, command === null && process.platform !== 'win32' ? ['-i'] : args, {
+  // On macOS and Linux the command gets its own process group, so closing the
+  // channel can stop what it started in the background too.
+  const group = process.platform !== 'win32';
+  const child = spawn(shell.file, command === null && group ? ['-i'] : args, {
     cwd,
     env: baseEnv(),
     windowsHide: true,
+    detached: group,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+  const kill = (sig = 'SIGTERM') => {
+    if (group && child.pid) {
+      try { process.kill(-child.pid, sig); return; } catch (_) { /* group gone; fall back */ }
+    }
+    try { child.kill(sig); } catch (_) { /* ignore */ }
+  };
   child.stdout.on('data', (d) => { try { stream.write(d); } catch (_) { /* ignore */ } });
   child.stderr.on('data', (d) => { try { stream.stderr.write(d); } catch (_) { /* ignore */ } });
   stream.on('data', (d) => { if (child.stdin.writable) child.stdin.write(d); });
   stream.on('end', () => { try { child.stdin.end(); } catch (_) { /* ignore */ } });
-  stream.on('close', () => { if (!finished) { try { child.kill(); } catch (_) { /* ignore */ } } });
+  stream.on('close', () => {
+    try { child.stdin.end(); } catch (_) { /* ignore */ }
+    if (finished) return; // like sshd: jobs left on purpose (nohup … &) keep running
+    kill('SIGHUP');
+    setTimeout(() => kill('SIGTERM'), 300).unref();
+  });
   child.on('error', (err) => {
     try { stream.stderr.write(`${err.message}\n`); } catch (_) { /* ignore */ }
     finish(127);
@@ -129,7 +144,7 @@ function attach(stream, { command = null, pty = null, windowsShell } = {}) {
   child.on('close', (code, signal) => finish(code, signal));
   return {
     resize: () => {},
-    signal: (name) => { try { child.kill(`SIG${name}`); } catch (_) { /* ignore */ } },
+    signal: (name) => kill(`SIG${name}`),
   };
 }
 
