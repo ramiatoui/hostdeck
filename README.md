@@ -14,7 +14,7 @@ Save your servers once, then pick one, type a command and hit **Run**. Keep the 
 - **Server health** in the header while connected: disk, memory, load and uptime, refreshed every 30 seconds.
 - **Terminal**: full interactive shells (xterm.js) for vim, htop and long sessions, several per server as tabs.
 - **Browser**: open web pages through the server's SSH connection, so `localhost:8080` is the server's localhost. Admin tools kept off the internet (phpMyAdmin, pgAdmin, dashboards) open directly; listening ports are suggested.
-- **Docker**: containers grouped by Compose project with health, CPU, memory and ports. Refresh or auto-refresh, logs, start/stop/restart, and a shell inside any container as a terminal tab. Uses `sudo -n docker` when your user is not in the docker group.
+- **Docker**: containers grouped by Compose project with health, CPU, memory and ports. Refresh or auto-refresh; logs with follow, time range, search and clear; pull and update images (Compose services are recreated only when the image changed); start/stop/restart; and a shell inside any container as a terminal tab. Uses `sudo -n docker` when your user is not in the docker group.
 - **App folder** per server: Files, Run and new terminals start there, and the Docker tab marks the app's Compose project.
 - **Saved browser logins**: offers to save what you sign in with, then fills it from the key button next to the address bar. Encrypted, per server and site. Focus mode and full screen give the page the whole window.
 - **App lock**: optional PIN, auto-lock after idle time or when the computer sleeps, Ctrl+Shift+L to lock now.

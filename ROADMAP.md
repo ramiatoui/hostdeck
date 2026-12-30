@@ -83,7 +83,7 @@ A diagram of how the apps on a server connect, built from what is already there.
 
 | Version | Highlights |
 | --- | --- |
-| 0.6.0 | Docker tab on desktop and phone (health, usage, logs, container shells); several terminals per server; App folder |
+| 0.6.0 | Docker tab on desktop and phone (health, usage, logs with follow and clear, pull and update, container shells); sudo from the phone; several terminals per server; App folder |
 | 0.5.0 | Android app (Run, Terminal, Files); phone access to your computer on the same network or through your own server; copy servers to the phone; Vagrant import; tray and open at login |
 | 0.4.0 | PIN lock with auto-lock; saved browser passwords with autofill; browser focus mode and full screen; working zoom shortcuts |
 | 0.3.0 | Server health in the header: disk, memory, load, uptime |

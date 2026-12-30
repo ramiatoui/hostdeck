@@ -266,8 +266,10 @@
         <p>Click <strong>Refresh</strong> to read everything again. <strong>Auto-refresh</strong> updates the list every 10 seconds while the tab is open. Use the filter box to find a container by name, image or project, and <strong>Show stopped</strong> to hide or show stopped containers.</p>
         <ul>
           <li><strong>Shell</strong> opens a terminal inside the container (bash when it has it, otherwise sh) as a tab in the Terminal.</li>
-          <li><strong>Logs</strong> shows the last 100 to 5,000 lines with timestamps, to read, refresh or copy.</li>
-          <li>The <strong>⋯</strong> menu starts, restarts or stops the container (stop and restart ask first) and copies its name or ID.</li>
+          <li><strong>Logs</strong> shows the last 100 to 5,000 lines with timestamps, optionally only from the last 10 minutes to 24 hours. <strong>Follow</strong> keeps adding new lines as they are written, and the search box shows only matching lines. <strong>Restart</strong> and <strong>Clear logs</strong> are right there.</li>
+          <li><strong>Clear logs</strong> deletes what Docker kept of the container's output, rotated files included. The log file belongs to root, so when your user cannot write it Hostdeck uses <code>sudo -n</code>, or a throwaway <code>busybox</code> container (anyone in the docker group may do this). Containers that log elsewhere, such as to journald, cannot be cleared from Hostdeck.</li>
+          <li><strong>Pull image and update</strong> (in the <strong>⋯</strong> menu): for Docker Compose services, Hostdeck runs <code>docker compose pull</code> in the project's folder with its Compose files, and if the image changed, <code>docker compose up -d --no-deps</code> for that service only. If nothing changed, nothing restarts. Containers started with plain <code>docker run</code> are only pulled: Hostdeck does not know the settings they were created with, so recreate them yourself to use the new image.</li>
+          <li>The <strong>⋯</strong> menu also starts, restarts or stops the container (stop and restart ask first) and copies its name or ID.</li>
           <li>Click a published port to open it in the <a href="#browser">Browser</a> tab.</li>
           <li>Click a project's folder to open it in Files. When it is the server's <a href="#app-folder">app folder</a>, the project is marked <strong>App folder</strong>.</li>
         </ul>
@@ -294,7 +296,7 @@
           <li><strong>Run</strong>: type a command and tap Run. Recent commands and common ones (<code>df -h</code>, <code>docker ps</code>…) sit under the box. Output streams in; long output can be expanded or copied. Commands with <code>sudo</code> work too: if sudo needs a password, the app asks for it once and keeps it in memory until you close the app.</li>
           <li><strong>Terminal</strong>: a full terminal for <code>htop</code>, <code>vim</code> and long sessions. The bar above the keyboard has Esc, Tab, Ctrl, Alt, arrows, Home, End, page keys and Paste. Tap <strong>Ctrl</strong> then a letter for Ctrl+letter, for example Ctrl, C to stop a command.</li>
           <li><strong>Files</strong>: browse, filter, upload from the phone, download to the phone, rename, delete and edit text files. Saving checks that nobody changed the file on the server since you opened it.</li>
-          <li><strong>Docker</strong>: containers grouped by project with health, CPU and memory. Pull down or tap refresh to update. Tap a container for a shell inside it, its logs, or to start, stop or restart it. On your computer it is there for Mac and Linux.</li>
+          <li><strong>Docker</strong>: containers grouped by project with health, CPU and memory. Pull down or tap refresh to update. Tap a container for a shell inside it, its logs (follow, time range, search, clear), to pull its image and update it, or to start, stop or restart it. On your computer it is there for Mac and Linux.</li>
           <li>Disk, memory, load and uptime show under the server name while connected.</li>
         </ul>
         <p>Passwords, keys and the phone's own key are kept in Android's secure storage, encrypted with a key from the Android Keystore. The app's data is left out of Android backups, so nothing is copied to a cloud account.</p>

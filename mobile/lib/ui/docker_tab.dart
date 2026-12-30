@@ -683,14 +683,16 @@ class _ContainerUpdateScreenState extends State<ContainerUpdateScreen> {
       final outcome = updateOutcome(_out);
       final code = session.exitCode;
       if (!mounted) return;
-      setState(() {
-        (_ok, _result) = switch (outcome) {
+      final (ok, message) = switch (outcome) {
           'uptodate' => (true, 'Already up to date: no newer image, nothing was restarted.'),
           'updated' => (true, 'Updated: ${c.service} now runs the new image.'),
           'pulled' => (true, 'A newer image was downloaded. This container was not started by Docker Compose: recreate it the way you created it to use the new image.'),
           'nocompose' => (false, 'Docker Compose is not installed on the server, so the service cannot be updated.'),
           _ => code == 0 ? (true, 'Done.') : (false, 'Failed with exit code $code. See the output below.'),
         };
+      setState(() {
+        _ok = ok;
+        _result = message;
       });
     } catch (e) {
       if (mounted) {
