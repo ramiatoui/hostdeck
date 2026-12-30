@@ -58,7 +58,7 @@ class _ServerFormState extends State<ServerForm> {
       _askPassword = s.askPassword;
       _legacy = s.legacyAlgorithms;
       _jumpId = s.jumpId;
-      _showAdvanced = s.jumpId.isNotEmpty || s.legacyAlgorithms || s.startDir.isNotEmpty;
+      _showAdvanced = s.jumpId.isNotEmpty || s.legacyAlgorithms;
     }
   }
 
@@ -285,6 +285,13 @@ class _ServerFormState extends State<ServerForm> {
                 decoration: fieldDecoration(context, 'Passphrase', helper: 'Only if the key has one. Leave empty to be asked when connecting.'),
               ),
             ],
+            gap,
+            TextFormField(
+              controller: _startDir,
+              autocorrect: false,
+              decoration: fieldDecoration(context, 'App folder',
+                  hint: '/srv/myapp', mono: true, helper: 'Where your app lives on the server. Files opens here, commands and the terminal start here, and the Docker tab marks its Compose project.'),
+            ),
             const SizedBox(height: 12),
             TextButton.icon(
               onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
@@ -305,8 +312,6 @@ class _ServerFormState extends State<ServerForm> {
                 ],
                 onChanged: (v) => setState(() => _jumpId = v ?? ''),
               ),
-              gap,
-              TextFormField(controller: _startDir, autocorrect: false, decoration: fieldDecoration(context, 'Start folder', hint: '/var/www', mono: true, helper: 'Files opens here, and commands run here.')),
               gap,
               TextFormField(
                 controller: _keepAlive,

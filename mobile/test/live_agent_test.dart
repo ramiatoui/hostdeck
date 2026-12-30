@@ -9,6 +9,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hostdeck/models.dart';
 import 'package:hostdeck/ssh/connector.dart';
+import 'package:hostdeck/ssh/docker.dart';
 import 'package:hostdeck/ssh/health.dart';
 import 'package:hostdeck/ssh/pairing.dart';
 import 'package:hostdeck/store.dart';
@@ -70,6 +71,30 @@ void main() {
     final health = Health.fromAgentJson((await run(lan.client, 'hostdeck:health')).out);
     expect(health.memory, isNotNull);
     expect(health.uptimeSec, greaterThan(0));
+
+    // Docker on the computer (CI starts a container named hostdeck-ci-box).
+    if (Platform.environment['HOSTDECK_DOCKER'] == '1') {
+      final docker = parseDocker((await run(lan.client, dockerCommand)).out);
+      expect(docker.ok, isTrue, reason: docker.message);
+      final box = docker.containers.firstWhere((c) => c.name == 'hostdeck-ci-box');
+      expect(box.running, isTrue);
+      expect(box.project, 'ci');
+      expect(box.title, 'box');
+      expect(box.usage, isNotNull, reason: 'docker stats is read too');
+      expect((await run(lan.client, containerLogsCommand('hostdeck-ci-box'))).out, contains('hostdeck ci box ready'));
+      // A shell inside the container, with a pty.
+      final inside = await lan.client.execute(containerShellCommand('hostdeck-ci-box'), pty: const SSHPtyConfig(width: 90, height: 24));
+      final ibuf = StringBuffer();
+      final isub = inside.stdout.listen((d) => ibuf.write(utf8.decode(d, allowMalformed: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      inside.write(Uint8List.fromList(utf8.encode('echo "in-\$(hostname)-\$((40+2))"; stty size; exit\n')));
+      await inside.done.timeout(const Duration(seconds: 20));
+      await isub.cancel();
+      expect(ibuf.toString(), contains('in-hostdeck-ci-box-42'));
+      expect(ibuf.toString(), contains('24 90'));
+      final restart = await run(lan.client, containerActionCommand('restart', 'hostdeck-ci-box'));
+      expect(restart.code, 0, reason: restart.err);
+    }
 
     // Terminal with a real pty, resized.
     final shell = await lan.client.shell(pty: const SSHPtyConfig(width: 100, height: 30));

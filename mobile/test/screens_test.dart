@@ -9,6 +9,7 @@ import 'package:hostdeck/main.dart';
 import 'package:hostdeck/models.dart';
 import 'package:hostdeck/sessions.dart';
 import 'package:hostdeck/ssh/connector.dart';
+import 'package:hostdeck/ssh/docker.dart';
 import 'package:hostdeck/ssh/health.dart';
 import 'package:hostdeck/store.dart';
 import 'package:hostdeck/ui/pair_screen.dart';
@@ -20,6 +21,8 @@ import 'package:hostdeck/ui/target_screen.dart';
 import 'package:hostdeck/ui/terminal_tab.dart';
 import 'package:xterm/xterm.dart';
 import 'package:hostdeck/ui/theme.dart';
+
+import 'docker_fixture.dart';
 
 Future<void> _loadFonts() async {
   Future<void> family(String name, List<String> files) async {
@@ -58,7 +61,7 @@ Future<AppStore> _store({bool empty = false}) async {
     relay: const Relay(host: 'web-1.example.com', port: 22, username: 'ubuntu', tunnelPort: 41022),
   ));
   store.servers.addAll([
-    Server(id: 's1', name: 'web-1', group: 'Scaleway', host: '51.15.20.10', username: 'ubuntu'),
+    Server(id: 's1', name: 'web-1', group: 'Scaleway', host: '51.15.20.10', username: 'ubuntu', startDir: '/srv/shop'),
     Server(id: 's2', name: 'db-1', group: 'Scaleway', host: '10.0.0.5', username: 'ubuntu', jumpId: 's1'),
     Server(id: 's3', name: 'api-prod', group: 'AWS', host: 'ec2-3-120-44-1.eu-central-1.compute.amazonaws.com', username: 'ec2-user', auth: AuthType.key),
     Server(id: 's4', name: 'home-nas', host: '192.168.1.50', port: 2222, username: 'admin'),
@@ -168,6 +171,20 @@ void main() {
     scope.sessions.refresh();
     await tester.pumpAndSettle();
     await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/server.png'));
+  });
+
+  testWidgets('docker tab', (tester) async {
+    await phone(tester);
+    final store = await _store();
+    final server = store.server('s1')!;
+    await openFromList(tester, store, TargetScreen(target: server, autoConnect: false, initialTab: 3, initialDocker: parseDocker(dockerSample())));
+    final scope = AppScope.of(tester.element(find.byType(TargetScreen)));
+    scope.sessions.of(server).fakeConnected = true;
+    scope.sessions.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('5 running'), findsOneWidget);
+    expect(find.text('App folder'), findsOneWidget);
+    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/docker.png'));
   });
 
   testWidgets('computer screen', (tester) async {

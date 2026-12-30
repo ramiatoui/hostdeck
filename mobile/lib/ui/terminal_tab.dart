@@ -8,6 +8,7 @@ import 'package:xterm/xterm.dart';
 
 import '../models.dart';
 import '../ssh/connector.dart';
+import 'run_tab.dart' show shellQuote;
 import 'scope.dart';
 import 'theme.dart';
 
@@ -40,7 +41,11 @@ const terminalTheme = TerminalTheme(
 enum _TermState { idle, starting, open, ended, failed }
 
 class TerminalTab extends StatefulWidget {
-  const TerminalTab({super.key, required this.target, required this.active});
+  const TerminalTab({super.key, required this.target, required this.active, this.command});
+
+  /// Run this command in the terminal instead of the user's shell (for
+  /// example a shell inside a Docker container).
+  final String? command;
   final Target target;
   final bool active;
 
@@ -115,14 +120,18 @@ class _TerminalTabState extends State<TerminalTab> with AutomaticKeepAliveClient
     });
     try {
       final live = await AppScope.of(context).sessions.connect(widget.target);
-      final session = await live.client.shell(
-        pty: SSHPtyConfig(width: terminal.viewWidth, height: terminal.viewHeight),
-      );
+      final pty = SSHPtyConfig(width: terminal.viewWidth, height: terminal.viewHeight);
+      final command = widget.command;
+      final session = command == null ? await live.client.shell(pty: pty) : await live.client.execute(command, pty: pty);
       _session = session;
       terminal.buffer.clear();
       terminal.buffer.setCursor(0, 0);
       _out = session.stdout.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen(terminal.write);
       _err = session.stderr.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen(terminal.write);
+      final t = widget.target;
+      if (command == null && t is Server && t.startDir.isNotEmpty) {
+        session.write(utf8.encode('cd ${shellQuote(t.startDir)}\n'));
+      }
       session.done.whenComplete(() {
         if (!mounted || _session != session) return;
         terminal.write('\r\n');

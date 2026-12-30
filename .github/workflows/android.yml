@@ -43,10 +43,16 @@ jobs:
           for i in $(seq 1 30); do [ -f "$RUNNER_TEMP/harness.json" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/harness.log"
           test -f "$RUNNER_TEMP/harness.json"
+      - name: Start a container for the Docker test
+        run: |
+          docker run -d --name hostdeck-ci-box --hostname hostdeck-ci-box \
+            --label com.docker.compose.project=ci --label com.docker.compose.service=box \
+            busybox sh -c 'echo hostdeck ci box ready; sleep 900'
       - name: Test
         working-directory: mobile
         env:
           HOSTDECK_HARNESS: ${{ runner.temp }}/harness.json
+          HOSTDECK_DOCKER: '1'
         run: flutter test --reporter expanded test/unit_test.dart test/live_agent_test.dart
       - name: Agent log
         if: always()

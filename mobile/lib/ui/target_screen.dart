@@ -4,6 +4,8 @@ import '../models.dart';
 import '../sessions.dart';
 import '../ssh/health.dart';
 import 'computer_actions.dart';
+import '../ssh/docker.dart';
+import 'docker_tab.dart';
 import 'files_tab.dart';
 import 'run_tab.dart';
 import 'scope.dart';
@@ -13,10 +15,13 @@ import 'theme.dart';
 
 /// One server or computer: Run, Terminal and Files.
 class TargetScreen extends StatefulWidget {
-  const TargetScreen({super.key, required this.target, this.initialTab = 0, this.autoConnect = true, this.initialResults = const []});
+  const TargetScreen({super.key, required this.target, this.initialTab = 0, this.autoConnect = true, this.initialResults = const [], this.initialDocker});
 
   final Target target;
   final List<RunResult> initialResults;
+
+  /// Containers to show from the start (screenshot tests).
+  final DockerResult? initialDocker;
   final int initialTab;
   final bool autoConnect;
 
@@ -69,6 +74,8 @@ class _TargetScreenState extends State<TargetScreen> {
       builder: (context, _) {
         final live = scope.sessions.of(t);
         final group = t is Server && t.group.isNotEmpty ? '${t.group} · ' : '';
+        // Docker needs a Unix shell; a Windows computer's agent runs cmd.
+        final hasDocker = !(t is Computer && t.isWindows);
         return Scaffold(
           appBar: AppBar(
             titleSpacing: 0,
@@ -96,6 +103,7 @@ class _TargetScreenState extends State<TargetScreen> {
                 RunTab(target: t, initialResults: widget.initialResults),
                 _opened.contains(1) ? TerminalTab(target: t, active: _tab == 1) : const SizedBox.shrink(),
                 _opened.contains(2) ? FilesTab(target: t) : const SizedBox.shrink(),
+                if (hasDocker) _opened.contains(3) ? DockerTab(target: t, initial: widget.initialDocker) : const SizedBox.shrink(),
               ]),
             ),
           ]),
@@ -107,10 +115,11 @@ class _TargetScreenState extends State<TargetScreen> {
               _tab = i;
               _opened.add(i);
             }),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.play_arrow_outlined), selectedIcon: Icon(Icons.play_arrow), label: 'Run'),
-              NavigationDestination(icon: Icon(Icons.terminal_outlined), selectedIcon: Icon(Icons.terminal), label: 'Terminal'),
-              NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: 'Files'),
+            destinations: [
+              const NavigationDestination(icon: Icon(Icons.play_arrow_outlined), selectedIcon: Icon(Icons.play_arrow), label: 'Run'),
+              const NavigationDestination(icon: Icon(Icons.terminal_outlined), selectedIcon: Icon(Icons.terminal), label: 'Terminal'),
+              const NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: 'Files'),
+              if (hasDocker) const NavigationDestination(icon: Icon(Icons.view_in_ar_outlined), selectedIcon: Icon(Icons.view_in_ar), label: 'Docker'),
             ],
           ),
         );

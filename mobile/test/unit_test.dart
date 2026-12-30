@@ -4,12 +4,15 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hostdeck/models.dart';
+import 'package:hostdeck/ssh/docker.dart';
 import 'package:hostdeck/ssh/health.dart';
 import 'package:hostdeck/ssh/keys.dart';
 import 'package:hostdeck/ssh/pairing.dart';
 import 'package:hostdeck/store.dart';
 import 'package:hostdeck/ui/files_tab.dart' show joinPath, parentOf, baseName;
 import 'package:hostdeck/ui/run_tab.dart' show risky, shellQuote;
+
+import 'docker_fixture.dart';
 
 String _link(Map<String, dynamic> j) => 'hostdeck://pair?d=${base64Url.encode(utf8.encode(jsonEncode(j))).replaceAll('=', '')}';
 
@@ -223,6 +226,57 @@ void main() {
       expect(risky.hasMatch('rm -rf ./build'), isFalse);
       expect(risky.hasMatch('df -h'), isFalse);
       expect(shellQuote("it's"), "'it'\\''s'");
+    });
+  });
+
+  group('docker', () {
+    test('containers: state, health, compose project, ports and usage', () {
+      final r = parseDocker(dockerSample());
+      expect(r.ok, isTrue);
+      expect(r.mode, 'docker');
+      expect(r.containers.map((c) => c.name), ['uptime-kuma', 'nightly-backup', 'shop-api-1', 'shop-cache-1', 'shop-db-1', 'shop-web-1'],
+          reason: 'containers without a project first, then by project, running first, then by name');
+      final web = r.containers.firstWhere((c) => c.name == 'shop-web-1');
+      expect(web.health, 'healthy');
+      expect(web.project, 'shop');
+      expect(web.title, 'web');
+      expect(web.workingDir, '/srv/shop', reason: 'a label value with commas (config_files) does not leak into others');
+      expect(web.ports.map((p) => p.label), ['80', '443'], reason: 'IPv4 and IPv6 of one port count once');
+      expect(web.usage!.cpu, 0.42);
+      expect(web.statusText, 'Up 3 days');
+      final db = r.containers.firstWhere((c) => c.name == 'shop-db-1');
+      expect(db.health, 'unhealthy');
+      expect(db.usage!.memPercent, 81.02);
+      expect(db.usage!.memUsed, '3.11GiB');
+      expect(db.ports.single.published, isFalse);
+      final api = r.containers.firstWhere((c) => c.name == 'shop-api-1');
+      expect(api.ports.single.hostIp, '127.0.0.1');
+      final backup = r.containers.firstWhere((c) => c.name == 'nightly-backup');
+      expect(backup.running, isFalse);
+      expect(backup.usage, isNull);
+      expect(backup.title, 'nightly-backup');
+    });
+
+    test('Docker missing or not allowed', () {
+      expect(parseDocker('@@hostdeck-docker@@missing\n').status, 'missing');
+      final denied = parseDocker('@@hostdeck-docker@@denied\npermission denied while trying to connect to the Docker daemon socket\n');
+      expect(denied.status, 'denied');
+      expect(denied.message, contains('docker group'));
+      expect(denied.detail, contains('permission denied'));
+      final empty = parseDocker('@@hostdeck-docker@@mode sudo -n docker\n@@hostdeck-docker@@stats\n');
+      expect(empty.ok, isTrue);
+      expect(empty.mode, 'sudo -n docker');
+      expect(empty.containers, isEmpty);
+    });
+
+    test('ports and commands', () {
+      expect(parsePorts('127.0.0.1:8080->80/tcp').single.label, '8080→80');
+      expect(parsePorts('[::]:5000->5000/udp').single.proto, 'udp');
+      expect(parsePorts('garbage, , 80/tcp').map((p) => p.port), [80]);
+      expect(containerShellCommand("it's"), contains("exec -it 'it'\\''s' sh -c"));
+      expect(containerLogsCommand('db', lines: 999999), contains('logs --tail 5000 --timestamps '));
+      expect(containerActionCommand('restart', 'db'), endsWith("restart 'db'"));
+      expect(() => containerActionCommand('rm', 'db'), throwsArgumentError);
     });
   });
 }
