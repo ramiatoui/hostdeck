@@ -54,6 +54,8 @@ String containerFollowCommand(String container, {int lines = 300, String since =
 
 /// Empty a container's log (same as the desktop app): truncate the
 /// json-file log as the user, with sudo -n, or through a busybox container.
+/// A running container is stopped first and started after: Docker reads a
+/// log emptied under a running container wrongly until it restarts.
 String containerClearLogsCommand(String container) {
   final c = _q(container);
   return [
@@ -62,15 +64,21 @@ String containerClearLogsCommand(String container) {
     'if [ "\$T" != "json-file" ]; then echo "${_mark}driver \$T"; exit 3; fi',
     "P=\$(\$D inspect --format '{{.LogPath}}' $c)",
     '[ -n "\$P" ] || { echo "${_mark}driver none"; exit 3; }',
-    'if { : > "\$P" && rm -f "\$P".*; } 2>/dev/null; then echo "${_mark}cleared"; exit 0; fi',
-    'if sudo -n sh -c \': > "\$1" && rm -f "\$1".*\' sh "\$P" 2>/dev/null; then echo "${_mark}cleared"; exit 0; fi',
-    'if \$D run --rm --network none -v "\$(dirname "\$P")":/hostdeck-logs busybox:latest sh -c \': > "/hostdeck-logs/\$1" && rm -f "/hostdeck-logs/\$1".*\' sh "\$(basename "\$P")" >/dev/null 2>&1; then echo "${_mark}cleared"; exit 0; fi',
+    "R=\$(\$D inspect --format '{{.State.Running}}' $c)",
+    'if [ "\$R" = true ]; then \$D stop $c >/dev/null || exit 1; fi',
+    'OK=0',
+    'if { : > "\$P" && rm -f "\$P".*; } 2>/dev/null; then OK=1',
+    'elif sudo -n sh -c \': > "\$1" && rm -f "\$1".*\' sh "\$P" 2>/dev/null; then OK=1',
+    'elif \$D run --rm --network none -v "\$(dirname "\$P")":/hostdeck-logs busybox:latest sh -c \': > "/hostdeck-logs/\$1" && rm -f "/hostdeck-logs/\$1".*\' sh "\$(basename "\$P")" >/dev/null 2>&1; then OK=1; fi',
+    'if [ "\$R" = true ]; then \$D start $c >/dev/null || echo "${_mark}notstarted"; fi',
+    'if [ \$OK = 1 ]; then echo "${_mark}cleared"; exit 0; fi',
     'echo "${_mark}failed"; exit 4',
   ].join('\n');
 }
 
 /// What clearing the log did: null when cleared, else a message.
 String? clearLogsProblem(String output) {
+  if (output.contains('${_mark}notstarted')) return 'The log was handled, but the container did not start again. Start it from the list.';
   if (output.contains('${_mark}cleared')) return null;
   final d = RegExp('${RegExp.escape(_mark)}driver (.*)').firstMatch(output);
   if (d != null) return 'This container logs to "${d.group(1)!.trim()}", not to a file Docker keeps, so Hostdeck cannot clear it.';

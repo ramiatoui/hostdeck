@@ -51,21 +51,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ciapp"
           printf 'services:\n  app:\n    image: busybox:latest\n    command: ["sh", "-c", "echo app ready; sleep 900"]\n' > "$RUNNER_TEMP/ciapp/compose.yml"
           docker compose -p ciapp -f "$RUNNER_TEMP/ciapp/compose.yml" up -d
-      - name: Docker log diagnostics
-        continue-on-error: true
-        run: |
-          t() { timeout 8 docker logs "$@" > /tmp/o 2>&1; echo "  docker logs $* -> rc=$? lines=$(wc -l < /tmp/o) last=$(tail -n1 /tmp/o)"; }
-          docker run -d --name hd-quiet busybox sleep 600 >/dev/null
-          echo "fresh container, no output:"; t --tail 5 hd-quiet
-          docker run -d --name hd-diag busybox sh -c 'i=0; while true; do echo line $i; i=$((i+1)); sleep 1; done' >/dev/null
-          sleep 4; P=$(docker inspect --format '{{.LogPath}}' hd-diag)
-          echo "before clear:"; t --tail 5 hd-diag
-          sudo sh -c ': > "$1"' sh "$P"
-          echo "right after clear:"; t --tail 5 hd-diag; t hd-diag
-          sleep 4; echo "4 s later (new lines written):"; t --tail 5 hd-diag; t --tail 5 --since 1m hd-diag; t hd-diag
-          sudo truncate -s 0 "$P"; sleep 3; echo "truncate -s 0, 3 s later:"; t --tail 5 hd-diag
-          docker restart -t 1 hd-diag >/dev/null; sleep 3; echo "after restart:"; t --tail 5 hd-diag
-          docker rm -f hd-quiet hd-diag >/dev/null
       - name: Test
         working-directory: mobile
         env:

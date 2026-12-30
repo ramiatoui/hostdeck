@@ -122,16 +122,17 @@ void main() {
       expect(left, isEmpty, reason: 'docker logs -f is stopped when the phone stops following');
 
       // Clear the log (root-owned file: sudo without a password on CI).
-      const diag = r'''P=$(docker inspect --format '{{.LogPath}}' hostdeck-ci-box); echo "path $P"; docker version --format 'server {{.Server.Version}}'; sudo ls -la "$(dirname "$P")"; timeout 10 docker logs hostdeck-ci-box >/dev/null 2>&1; echo "plain rc=$?"; timeout 10 docker logs --tail 300 hostdeck-ci-box >/dev/null 2>&1; echo "tail rc=$?"; timeout 10 docker logs --tail 300 --timestamps hostdeck-ci-box >/dev/null 2>&1; echo "tail-ts rc=$?"''';
-      // ignore: avoid_print
-      print('BEFORE CLEAR\n${(await run(lan.client, diag)).out}');
       final cleared = await run(lan.client, containerClearLogsCommand('hostdeck-ci-box'));
-      // ignore: avoid_print
-      print('CLEAR OUTPUT ${cleared.out} ${cleared.err} code ${cleared.code}');
-      // ignore: avoid_print
-      print('AFTER CLEAR\n${(await run(lan.client, diag)).out}');
       expect(clearLogsProblem(cleared.out), isNull, reason: cleared.out + cleared.err);
-      expect((await run(lan.client, containerLogsCommand('hostdeck-ci-box'))).out.trim(), isEmpty);
+      // It was stopped, emptied and started again: only the new start's line.
+      var after = '';
+      for (var i = 0; i < 20; i++) {
+        after = (await run(lan.client, containerLogsCommand('hostdeck-ci-box', lines: 50))).out.trim();
+        if (after.isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      expect(after.split('\n'), hasLength(1), reason: after);
+      expect(after, contains('hostdeck ci box ready'));
 
       // Pull: busybox is already current, so nothing changes.
       final pulled = await run(lan.client, containerUpdateCommand(box));

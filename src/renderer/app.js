@@ -1242,7 +1242,9 @@ async function clearLogs(id, c) {
   const name = c.name || c.id;
   const ok = await confirmDialog({
     title: `Clear the logs of ${name}?`,
-    desc: 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone. The container keeps running. When your user may not write the log file, Hostdeck uses sudo without a password, or a throwaway busybox container.',
+    desc: c.state === 'running'
+      ? 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone. The container is stopped while its log is emptied and started again right after, so it is offline for a moment: Docker reads a log emptied under a running container wrongly until it restarts.'
+      : 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone.',
     confirm: 'Clear logs',
     danger: true,
   });

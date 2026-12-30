@@ -76,6 +76,7 @@ function fakeDocker({ denied = false } = {}) {
     '  inspect) case "$3" in',
     '    *LogConfig*) cat "$D/driver" 2>/dev/null || echo json-file;;',
     '    *LogPath*) echo "$D/logs/$4-json.log";;',
+    '    *State.Running*) echo true;;',
     '    *Config.Image*) echo "nginx:1.27";;',
     '    *) cat "$D/current";;',
     '    esac;;',
@@ -202,6 +203,7 @@ test('over SSH: follow and clear logs', { skip: posixOnly }, async () => {
     assert.deepStrictEqual(r, { ok: true, message: 'Logs cleared.' });
     assert.strictEqual(fs.readFileSync(log, 'utf8'), '');
     assert.ok(!fs.existsSync(`${log}.1`), 'rotated files go too');
+    assert.match(fs.readFileSync(path.join(dir, 'actions.log'), 'utf8'), /stop shop-web-1\nstart shop-web-1\n$/, 'stopped while emptied, then started');
 
     fs.writeFileSync(path.join(dir, 'driver'), 'journald\n');
     const j = await ssh.dockerClearLogs(id, 'shop-web-1');

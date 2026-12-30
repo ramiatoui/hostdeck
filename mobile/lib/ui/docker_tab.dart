@@ -152,7 +152,8 @@ class _DockerTabState extends State<DockerTab> with AutomaticKeepAliveClientMixi
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContainerUpdateScreen(target: widget.target, container: c)));
         _load();
       case 'clear':
-        await clearContainerLogs(context, widget.target, c.name);
+        await clearContainerLogs(context, widget.target, c.name, running: c.running);
+        _load();
       case 'copy':
         await Clipboard.setData(ClipboardData(text: c.name));
         if (mounted) showMessage(context, 'Name copied.');
@@ -372,11 +373,13 @@ class ContainerShellScreen extends StatelessWidget {
 }
 
 /// Ask, then empty a container's log. Returns true when cleared.
-Future<bool> clearContainerLogs(BuildContext context, Target target, String container) async {
+Future<bool> clearContainerLogs(BuildContext context, Target target, String container, {bool running = true}) async {
   final ok = await confirm(
     context,
     title: 'Clear the logs of $container?',
-    text: 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone. The container keeps running.',
+    text: running
+        ? 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone. The container is stopped while its log is emptied and started again right after, so it is offline for a moment.'
+        : 'Everything Docker kept from this container\'s output is deleted, including rotated files. This cannot be undone.',
     action: 'Clear logs',
     danger: true,
   );

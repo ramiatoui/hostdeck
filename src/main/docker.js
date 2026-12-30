@@ -193,7 +193,10 @@ function followCommand(container, opts = 300) {
  * Empty a container's log. Docker has no command for it: the json-file log
  * is truncated (and rotated files removed) as the user, with sudo -n, or
  * through a throwaway busybox container, which the docker group may run as
- * root anyway. Prints MARK cleared | driver <name> | failed.
+ * root anyway. Docker reads a log emptied under a running container wrongly
+ * (`docker logs --tail` comes back empty or hangs) until it restarts, so a
+ * running container is stopped first and started again after.
+ * Prints MARK cleared | driver <name> | failed.
  */
 function clearLogsCommand(container) {
   const c = q(container);
@@ -203,15 +206,21 @@ function clearLogsCommand(container) {
     `if [ "$T" != "json-file" ]; then echo "${MARK}driver $T"; exit 3; fi`,
     `P=$($D inspect --format '{{.LogPath}}' ${c})`,
     `[ -n "$P" ] || { echo "${MARK}driver none"; exit 3; }`,
-    `if { : > "$P" && rm -f "$P".*; } 2>/dev/null; then echo "${MARK}cleared"; exit 0; fi`,
-    `if sudo -n sh -c ': > "$1" && rm -f "$1".*' sh "$P" 2>/dev/null; then echo "${MARK}cleared"; exit 0; fi`,
-    `if $D run --rm --network none -v "$(dirname "$P")":/hostdeck-logs busybox:latest sh -c ': > "/hostdeck-logs/$1" && rm -f "/hostdeck-logs/$1".*' sh "$(basename "$P")" >/dev/null 2>&1; then echo "${MARK}cleared"; exit 0; fi`,
+    `R=$($D inspect --format '{{.State.Running}}' ${c})`,
+    `if [ "$R" = true ]; then $D stop ${c} >/dev/null || exit 1; fi`,
+    'OK=0',
+    'if { : > "$P" && rm -f "$P".*; } 2>/dev/null; then OK=1',
+    `elif sudo -n sh -c ': > "$1" && rm -f "$1".*' sh "$P" 2>/dev/null; then OK=1`,
+    `elif $D run --rm --network none -v "$(dirname "$P")":/hostdeck-logs busybox:latest sh -c ': > "/hostdeck-logs/$1" && rm -f "/hostdeck-logs/$1".*' sh "$(basename "$P")" >/dev/null 2>&1; then OK=1; fi`,
+    `if [ "$R" = true ]; then $D start ${c} >/dev/null || echo "${MARK}notstarted"; fi`,
+    `if [ $OK = 1 ]; then echo "${MARK}cleared"; exit 0; fi`,
     `echo "${MARK}failed"; exit 4`,
   ].join('\n');
 }
 
 function parseClearLogs(output) {
   const text = String(output || '');
+  if (text.includes(`${MARK}notstarted`)) return { ok: false, message: 'The log was handled, but the container did not start again. Start it from the list.' };
   if (text.includes(`${MARK}cleared`)) return { ok: true, message: 'Logs cleared.' };
   const d = new RegExp(`${MARK}driver (.*)`).exec(text);
   if (d) return { ok: false, message: `This container logs to "${d[1].trim()}", not to a file Docker keeps, so Hostdeck cannot clear it. Logs sent elsewhere are cleared there.` };
