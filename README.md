@@ -12,11 +12,13 @@ Save your servers once, then pick one, type a command and hit **Run**. Keep the 
 
 - **Run** commands and see live output, errors, exit code and duration. Per-server history, snippets, a working folder, and a confirmation before destructive commands.
 - **Server health** in the header while connected: disk, memory, load and uptime, refreshed every 30 seconds.
-- **Terminal**: a full interactive shell (xterm.js) for vim, htop and long sessions.
+- **Terminal**: full interactive shells (xterm.js) for vim, htop and long sessions, several per server as tabs.
 - **Browser**: open web pages through the server's SSH connection, so `localhost:8080` is the server's localhost. Admin tools kept off the internet (phpMyAdmin, pgAdmin, dashboards) open directly; listening ports are suggested.
+- **Docker**: containers grouped by Compose project with health, CPU, memory and ports. Refresh or auto-refresh, logs, start/stop/restart, and a shell inside any container as a terminal tab. Uses `sudo -n docker` when your user is not in the docker group.
+- **App folder** per server: Files, Run and new terminals start there, and the Docker tab marks the app's Compose project.
 - **Saved browser logins**: offers to save what you sign in with, then fills it from the key button next to the address bar. Encrypted, per server and site. Focus mode and full screen give the page the whole window.
 - **App lock**: optional PIN, auto-lock after idle time or when the computer sleeps, Ctrl+Shift+L to lock now.
-- **Android app**: your servers on your phone with Run, Terminal (with a key bar for Esc, Tab, Ctrl and arrows) and Files. Copy servers from the computer, keys included, in one step. See [mobile/](mobile/).
+- **Android app**: your servers on your phone with Run, Terminal (with a key bar for Esc, Tab, Ctrl and arrows), Files and Docker. Copy servers from the computer, keys included, in one step. See [mobile/](mobile/).
 - **Import** hosts from `~/.ssh/config` and Vagrant machines (exact port, user and key from `vagrant ssh-config`).
 - **Phone access**: pair the Android app with a QR code and use this computer from the phone: commands, terminal and files. Works on the same network, or from anywhere through one of your own servers (a restricted reverse tunnel, nothing installed there). Off by default; each phone is approved on the computer.
 - **Files**: SFTP browser with drag-and-drop upload, folder download, rename, permissions, delete, search in the folder or all subfolders, and an editor with syntax highlighting that won't overwrite changes made on the server without asking.

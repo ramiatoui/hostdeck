@@ -6,7 +6,7 @@ Guiding rules for every feature:
 
 - **Local-first.** Nothing leaves your computer except the SSH connection itself.
 - **Read before write.** Anything that changes a server (restarting a service, applying a fix) asks first and shows the exact command.
-- **Few tabs.** New tools are grouped so the top level stays at five tabs: Run, Terminal, Files, Browser, Services.
+- **Few tabs.** New tools are grouped so the top level stays small: Run, Terminal, Files, Browser, Docker, and later Services.
 
 ## Next
 
@@ -22,10 +22,9 @@ Snippets exist today, but the list starts empty and a snippet can only fill the 
 
 ### 2. Services tab
 
-A new top-level tab showing what is running on the server.
+A new top-level tab for systemd, next to the Docker tab (shipped in 0.6.0).
 
 - [ ] systemd services with state (running, failed, stopped, disabled); failed services listed first.
-- [ ] Docker containers, when Docker is installed: image, status, ports, uptime.
 - [ ] Actions per row: Start, Stop, Restart, View logs. Each asks before running and shows the command.
 - [ ] Sudo support: use passwordless sudo when available (default on most cloud images), otherwise ask for the sudo password once per connection and keep it in memory only.
 - [ ] The same sudo support enables **saving files that need root** from the editor (for example `/etc/nginx/sites-available/*`), keeping the file's owner and permissions.
@@ -57,12 +56,19 @@ A read-only report inspired by the CIS Benchmarks, without copying them and with
 - [ ] Warnings for fixes that can lock you out (for example turning off password login while you connect with a password).
 - [ ] If [Lynis](https://cisofy.com/lynis/) is installed on the server, offer to run it and show its hardening index and warnings.
 
+### 5. Service map
+
+A diagram of how the apps on a server connect, built from what is already there. Being designed; feedback welcome.
+
+- [ ] Read nginx (`nginx -T`: domains, ports, `proxy_pass` targets, static folders), Docker Compose files in the app folder (services, ports, `depends_on`, networks), published container ports and listening ports.
+- [ ] Draw it in layers: internet, domains, nginx, apps and containers, databases and caches, each box showing its health.
+- [ ] Click a box for its container shell, logs, config file or Browser page.
+
 ## Later
 
 - [ ] **Run a command on several servers**: pick servers or a whole group, run once, see each server's output and exit code side by side.
 - [ ] **Automatic updates** from GitHub Releases (Windows and Linux AppImage first; macOS needs code signing).
 - [ ] **Port forwarding for desktop tools**: expose a server-only port, such as PostgreSQL on 5432, on your computer for DBeaver, TablePlus or a Redis client.
-- [ ] **Several terminals per server**, as tabs.
 - [ ] **Reopen where you left off**: last server and tab, open terminals reconnect on request.
 - [ ] **Scheduled commands**: run a snippet every few minutes or hours while the app is open, with a history of results and a notification on failure.
 - [ ] Health settings: turn the header stats off or change the refresh interval.
@@ -77,7 +83,8 @@ A read-only report inspired by the CIS Benchmarks, without copying them and with
 
 | Version | Highlights |
 | --- | --- |
-| 0.5.0 | Android app (Run, Terminal, Files); phone access to your computer on the same network or through your own server; copy servers to the phone; tray and open at login |
+| 0.6.0 | Docker tab on desktop and phone (health, usage, logs, container shells); several terminals per server; App folder |
+| 0.5.0 | Android app (Run, Terminal, Files); phone access to your computer on the same network or through your own server; copy servers to the phone; Vagrant import; tray and open at login |
 | 0.4.0 | PIN lock with auto-lock; saved browser passwords with autofill; browser focus mode and full screen; working zoom shortcuts |
 | 0.3.0 | Server health in the header: disk, memory, load, uptime |
 | 0.2.1 | Server group shown next to the name |

@@ -39,6 +39,7 @@
         <a href="#terminal">Terminal</a>
         <a href="#files">Files and editing</a>
         <a href="#browser">Browser</a>
+        <a href="#docker">Docker</a>
         <p>Phone</p>
         <a href="#android">Android app</a>
         <a href="#phone-access">Phone access</a>
@@ -97,13 +98,13 @@
             <tr><td>Host and Port</td><td>IP address or hostname, and the SSH port (usually 22).</td></tr>
             <tr><td>Username</td><td>The account to sign in as.</td></tr>
             <tr><td>Sign in with</td><td>Password, private key, SSH agent or 2FA prompts. See <a href="#auth">Sign-in methods</a>.</td></tr>
+            <tr><td id="app-folder">App folder</td><td>Optional. Where your app lives on the server, for example <code>/srv/shop</code>. Files opens there, commands and new terminals start there, and the <a href="#docker">Docker</a> tab marks the Compose project that lives in it. The folder shows next to the server's address; click it to open it in Files.</td></tr>
           </tbody>
         </table>
         <p>Under <strong>More options</strong>:</p>
         <table>
           <tbody>
             <tr><td>Jump host</td><td>Connect through another saved server. See <a href="#jump">Jump hosts</a>.</td></tr>
-            <tr><td>Start folder</td><td>Where the file browser opens and where new terminals start, for example <code>/var/www</code>.</td></tr>
             <tr><td>Keepalive</td><td>Seconds between keepalive messages so idle connections are not dropped by firewalls. Default 30, 0 turns it off.</td></tr>
             <tr><td>Color</td><td>A colored tab in the server list, handy for marking production.</td></tr>
             <tr><td>Notes</td><td>Anything you want to remember about the server.</td></tr>
@@ -170,7 +171,7 @@
 
         <h3>Working folder, history and snippets</h3>
         <ul>
-          <li><strong>Run in</strong> sets the folder the command runs in, for example <code>/srv/app</code>. Empty means your home folder (or the server's start folder).</li>
+          <li><strong>Run in</strong> sets the folder the command runs in, for example <code>/srv/app</code>. Empty means the server's <a href="#app-folder">app folder</a>, or your home folder if it has none.</li>
           <li><strong>Recent commands</strong> on the right lists the last commands for this server. Click one to load it, double-click to run it. Press <kbd>↑</kbd> in an empty command box for the last one.</li>
           <li><strong>Snippets</strong> are saved commands available on every server. Type a command, choose <strong>Save as snippet</strong> and give it a name.</li>
         </ul>
@@ -193,12 +194,13 @@
         <h2 id="terminal">Terminal</h2>
         <p>The Terminal tab opens a full interactive shell, the same as <code>ssh user@host</code>. Use it for editors like vim and nano, <code>htop</code>, database prompts, or scripts that ask questions. It resizes with the window and keeps 5,000 lines of scrollback.</p>
         <p>Copy with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> and paste with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>C</kbd> / <kbd>⌘</kbd>+<kbd>V</kbd> work on a Mac). Typing <code>exit</code> or choosing <strong>End session</strong> closes the shell; <strong>Start new session</strong> opens another. Switching to another server or tab keeps the terminal running in the background.</p>
+        <p>You can keep several sessions open on one server. Click <strong>+</strong> next to the session tabs for another shell, and <strong>×</strong> on a tab to close it. Shells inside Docker containers open here as tabs too, marked with a box.</p>
         <figure>
           <img class="shot" src="../assets/terminal.webp" width="2560" height="1586" loading="lazy" alt="An interactive terminal session in Hostdeck">
         </figure>
 
         <h2 id="files">Files and editing</h2>
-        <p>The Files tab browses the server over SFTP, starting in your home folder or the server's start folder. Double-click a folder to open it, use the up arrow for the parent folder, or type a path in the bar and press Enter.</p>
+        <p>The Files tab browses the server over SFTP, starting in the server's <a href="#app-folder">app folder</a>, or your home folder if it has none. Double-click a folder to open it, use the up arrow for the parent folder, or type a path in the bar and press Enter.</p>
         <p>The list also works from the keyboard: <kbd>↑</kbd> and <kbd>↓</kbd> move the selection, <kbd>Enter</kbd> opens a folder or file, <kbd>Backspace</kbd> goes to the parent folder, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd> and <kbd>Page Down</kbd> jump through long folders, and typing a letter jumps to the next name starting with it. <kbd>F2</kbd> renames and <kbd>Delete</kbd> deletes the selected item, after asking.</p>
         <h3>Upload and download</h3>
         <ul>
@@ -259,6 +261,18 @@
         <p>The browser needs the server to be connected and keeps the connection open while you use it. If the connection drops, the page is hidden until you choose <strong>Reconnect</strong>, then it picks up where you were. Pages stay open while you switch to other tabs or servers.</p>
         <p>Behind the scenes, Hostdeck runs a small proxy on your computer, listening on <code>127.0.0.1</code> only, that opens each connection from the server's side. It is the same thing <code>ssh -D</code> does, and it stops when you disconnect. The server needs SSH port forwarding enabled, which is the default for OpenSSH.</p>
 
+        <h2 id="docker">Docker</h2>
+        <p>The Docker tab lists the server's containers: running ones first, grouped by Docker Compose project, with each project's folder. For every container you see its state, its health check result (healthy, unhealthy or starting) when it has one, CPU, memory and the ports it publishes. Containers using 80% of their memory limit or more are marked amber, 90% red.</p>
+        <p>Click <strong>Refresh</strong> to read everything again. <strong>Auto-refresh</strong> updates the list every 10 seconds while the tab is open. Use the filter box to find a container by name, image or project, and <strong>Show stopped</strong> to hide or show stopped containers.</p>
+        <ul>
+          <li><strong>Shell</strong> opens a terminal inside the container (bash when it has it, otherwise sh) as a tab in the Terminal.</li>
+          <li><strong>Logs</strong> shows the last 100 to 5,000 lines with timestamps, to read, refresh or copy.</li>
+          <li>The <strong>⋯</strong> menu starts, restarts or stops the container (stop and restart ask first) and copies its name or ID.</li>
+          <li>Click a published port to open it in the <a href="#browser">Browser</a> tab.</li>
+          <li>Click a project's folder to open it in Files. When it is the server's <a href="#app-folder">app folder</a>, the project is marked <strong>App folder</strong>.</li>
+        </ul>
+        <p>Hostdeck runs <code>docker</code> as your SSH user. If that user may not use Docker, it tries <code>sudo -n docker</code>, which works when sudo allows Docker without a password. Otherwise the tab says how to fix it: add the user to the <code>docker</code> group with <code>sudo usermod -aG docker $USER</code>, then connect again. Nothing is installed on the server.</p>
+
         <h2 id="android">Android app</h2>
         <p>Hostdeck for Android keeps your servers on your phone, with the same three tools as the desktop: <strong>Run</strong>, <strong>Terminal</strong> and <strong>Files</strong>. It can also use your own computer through <a href="#phone-access">phone access</a>.</p>
         <figure>
@@ -280,6 +294,7 @@
           <li><strong>Run</strong>: type a command and tap Run. Recent commands and common ones (<code>df -h</code>, <code>docker ps</code>…) sit under the box. Output streams in; long output can be expanded or copied.</li>
           <li><strong>Terminal</strong>: a full terminal for <code>htop</code>, <code>vim</code> and long sessions. The bar above the keyboard has Esc, Tab, Ctrl, Alt, arrows, Home, End, page keys and Paste. Tap <strong>Ctrl</strong> then a letter for Ctrl+letter, for example Ctrl, C to stop a command.</li>
           <li><strong>Files</strong>: browse, filter, upload from the phone, download to the phone, rename, delete and edit text files. Saving checks that nobody changed the file on the server since you opened it.</li>
+          <li><strong>Docker</strong>: containers grouped by project with health, CPU and memory. Pull down or tap refresh to update. Tap a container for a shell inside it, its logs, or to start, stop or restart it. On your computer it is there for Mac and Linux.</li>
           <li>Disk, memory, load and uptime show under the server name while connected.</li>
         </ul>
         <p>Passwords, keys and the phone's own key are kept in Android's secure storage, encrypted with a key from the Android Keystore. The app's data is left out of Android backups, so nothing is copied to a cloud account.</p>
@@ -321,7 +336,7 @@
           <tbody>
             <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>Add a server</td></tr>
             <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Find a server</td></tr>
-            <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd></td><td>Run, Terminal, Files, Browser tab</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd> / <kbd>5</kbd></td><td>Run, Terminal, Files, Browser, Docker tab</td></tr>
             <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Run the command</td></tr>
             <tr><td><kbd>↑</kbd> in an empty command box</td><td>Load the last command</td></tr>
             <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> in Files</td><td>Move through the file list and open the selected item</td></tr>
@@ -407,6 +422,9 @@
         <p>No service accepted the connection at that address, as seen from the server. Check the service is running and which port it uses (<code>ss -ltn</code> on the server lists them). A service in a Docker container is only reachable if its port is published, for example <code>-p 127.0.0.1:8080:80</code>.</p>
         <h3>The Browser says the server does not allow port forwarding</h3>
         <p>The server's SSH configuration turns off forwarding. Set <code>AllowTcpForwarding yes</code> in <code>/etc/ssh/sshd_config</code> and restart SSH with <code>sudo systemctl restart ssh</code> (or <code>sshd</code>).</p>
+        <h3>Docker says your user may not use Docker</h3>
+        <p>Your SSH user is not in the <code>docker</code> group and cannot run <code>sudo docker</code> without a password. On the server run <code>sudo usermod -aG docker $USER</code>, then disconnect and connect again so the new group applies. Being in the docker group gives full control of the server, so only do this for accounts you trust.</p>
+
         <h3>Cannot save a file</h3>
         <p>You are probably editing a file your user cannot write, such as one in <code>/etc</code>. Use the Terminal with <code>sudo</code>, or adjust the file's owner or permissions.</p>
         <h3>The phone cannot find the computer</h3>
