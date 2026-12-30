@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../models.dart';
 import '../ssh/connector.dart';
+import '../ssh/sudo.dart';
 import 'prompts.dart';
 import 'scope.dart';
 import 'theme.dart';
@@ -78,6 +79,9 @@ class RunTab extends StatefulWidget {
 }
 
 class _RunTabState extends State<RunTab> with AutomaticKeepAliveClientMixin {
+  /// sudo passwords by target id, in memory only, until the app closes.
+  static final _sudoPasswords = <String, String>{};
+
   final _command = TextEditingController();
   late final _results = <RunResult>[...widget.initialResults];
 
@@ -120,27 +124,63 @@ class _RunTabState extends State<RunTab> with AutomaticKeepAliveClientMixin {
       final t = widget.target;
       var full = command;
       if (t is Server && t.startDir.isNotEmpty) full = 'cd ${shellQuote(t.startDir)} && $command';
-      final session = await live.client.execute(full);
-      result.session = session;
-      final done = Completer<void>();
-      var open = 2;
-      void finished() {
-        open -= 1;
-        if (open == 0 && !done.isCompleted) done.complete();
-      }
+      final sudo = usesSudo.hasMatch(command) && !(t is Computer && t.isWindows);
+      var password = sudo ? _sudoPasswords[t.id] : null;
+      var wrong = false;
+      while (true) {
+        final session = await live.client.execute(sudo ? withSudo(full, password: password != null) : full);
+        result.session = session;
+        if (password != null) session.write(utf8.encode('$password\n'));
+        final done = Completer<void>();
+        final err = StringBuffer();
+        var open = 2;
+        void finished() {
+          open -= 1;
+          if (open == 0 && !done.isCompleted) done.complete();
+        }
 
-      session.stdout.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen((s) {
-        result.append(s);
-        if (mounted) setState(() {});
-      }, onDone: finished, onError: (_) => finished());
-      session.stderr.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen((s) {
-        result.append(s);
-        if (mounted) setState(() {});
-      }, onDone: finished, onError: (_) => finished());
-      await session.done;
-      await done.future.timeout(const Duration(seconds: 2), onTimeout: () {});
-      result.exitCode = session.exitCode;
-      result.signal = session.exitSignal?.signalName;
+        session.stdout.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen((s) {
+          result.append(s);
+          if (mounted) setState(() {});
+        }, onDone: finished, onError: (_) => finished());
+        session.stderr.cast<List<int>>().transform(const Utf8Decoder(allowMalformed: true)).listen((s) {
+          if (sudo) err.write(s);
+          final shown = sudo ? withoutSudoMark(s) : s;
+          if (shown.isNotEmpty) result.append(shown);
+          if (mounted) setState(() {});
+        }, onDone: finished, onError: (_) => finished());
+        await session.done;
+        await done.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+        final problem = sudo ? sudoProblem(err.toString(), session.exitCode) : null;
+        if (problem == SudoProblem.missing) {
+          result.error = 'sudo is not installed on ${t.name}.';
+          break;
+        }
+        if (problem == SudoProblem.notAllowed) {
+          _sudoPasswords.remove(t.id);
+          result.error = 'Your user may not use sudo on ${t.name}.';
+          break;
+        }
+        if (problem == SudoProblem.needsPassword) {
+          // Nothing of the command has run yet: ask, then run it again.
+          wrong = password != null;
+          _sudoPasswords.remove(t.id);
+          if (!mounted) break;
+          password = await _askSudoPassword(t, wrong: wrong);
+          if (password == null) {
+            result.error = 'Not run: sudo needs your password.';
+            break;
+          }
+          continue;
+        }
+        if (password != null) _sudoPasswords[t.id] = password;
+        result.exitCode = session.exitCode;
+        result.signal = session.exitSignal?.signalName;
+        if (sudo && RegExp(r'a terminal is required|no tty present', caseSensitive: false).hasMatch(err.toString())) {
+          result.append('\nThis server asks sudo for a password on every command. Run it in the Terminal tab instead.\n');
+        }
+        break;
+      }
     } catch (e) {
       result.error = describeError(e);
     } finally {
@@ -150,6 +190,26 @@ class _RunTabState extends State<RunTab> with AutomaticKeepAliveClientMixin {
         ..session = null;
       if (mounted) setState(() {});
     }
+  }
+
+  Future<String?> _askSudoPassword(Target t, {required bool wrong}) async {
+    final user = switch (t) {
+      Server s => s.username,
+      Computer c => c.user,
+      _ => '',
+    };
+    final r = await showDialog<List<String>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => TextFieldsDialog(
+        title: wrong ? 'Wrong sudo password' : 'sudo password',
+        text: '${user.isEmpty ? 'Your' : 'The'} password${user.isEmpty ? '' : ' of $user'} on ${t.name}, for sudo. Kept in memory until you close the app.',
+        fields: const [(label: 'Password', secret: true)],
+        action: 'Run',
+      ),
+    );
+    final pw = r?.first;
+    return pw == null || pw.isEmpty ? null : pw;
   }
 
   void _stop(RunResult r) {

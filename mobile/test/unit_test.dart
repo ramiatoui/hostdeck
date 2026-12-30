@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -8,6 +9,7 @@ import 'package:hostdeck/ssh/docker.dart';
 import 'package:hostdeck/ssh/health.dart';
 import 'package:hostdeck/ssh/keys.dart';
 import 'package:hostdeck/ssh/pairing.dart';
+import 'package:hostdeck/ssh/sudo.dart';
 import 'package:hostdeck/store.dart';
 import 'package:hostdeck/ui/files_tab.dart' show joinPath, parentOf, baseName;
 import 'package:hostdeck/ui/run_tab.dart' show risky, shellQuote;
@@ -278,5 +280,46 @@ void main() {
       expect(containerActionCommand('restart', 'db'), endsWith("restart 'db'"));
       expect(() => containerActionCommand('rm', 'db'), throwsArgumentError);
     });
+  });
+
+  group('sudo in Run', () {
+    test('finds sudo in commands', () {
+      expect(usesSudo.hasMatch('sudo apt update'), isTrue);
+      expect(usesSudo.hasMatch('cd /srv && sudo systemctl restart nginx'), isTrue);
+      expect(usesSudo.hasMatch('echo x | sudo tee /etc/x'), isTrue);
+      expect(usesSudo.hasMatch('cat sudoers.txt'), isFalse);
+      expect(usesSudo.hasMatch('pseudo run'), isFalse);
+    });
+
+    test('the wrapper asks, checks and keeps the input clean', () async {
+      final dir = Directory.systemTemp.createTempSync('hd-sudo');
+      File('test/fake_sudo.sh').copySync('${dir.path}/sudo');
+      await Process.run('chmod', ['+x', '${dir.path}/sudo']);
+      final env = {'PATH': '${dir.path}:${Platform.environment['PATH']}', 'FAKE_SUDO_STAMP': '${dir.path}/stamp'};
+      Future<({int code, String out, String err})> go(String command, [String? password]) async {
+        final p = await Process.start('sh', ['-c', withSudo(command, password: password != null)], environment: env);
+        if (password != null) p.stdin.write('$password\n');
+        await p.stdin.close();
+        final out = p.stdout.transform(utf8.decoder).join();
+        final err = p.stderr.transform(utf8.decoder).join();
+        return (code: await p.exitCode, out: await out, err: await err);
+      }
+
+      var r = await go('sudo whoami');
+      expect(sudoProblem(r.err, r.code), SudoProblem.needsPassword);
+      expect(withoutSudoMark(r.err), isEmpty);
+      r = await go('sudo whoami', 'wrong');
+      expect(sudoProblem(r.err, r.code), SudoProblem.needsPassword);
+      r = await go('sudo whoami', 'nobody');
+      expect(sudoProblem(r.err, r.code), SudoProblem.notAllowed);
+      r = await go('sudo whoami; echo left:; cat', 's3cret pass');
+      expect(sudoProblem(r.err, r.code), isNull);
+      expect(r.out, 'as root: whoami\nleft:\n', reason: 'the password is not left for the command to read');
+      r = await go('sudo apt update; exit 4');
+      expect(r.code, 4, reason: 'credentials are cached; the exit code is the command\'s');
+      expect(r.out, 'as root: apt update\n');
+      expect(sudoProblem('${sudoMark}sudo: not found\n', sudoExitCode), SudoProblem.missing);
+      dir.deleteSync(recursive: true);
+    }, skip: Platform.isWindows ? 'POSIX shell' : null);
   });
 }

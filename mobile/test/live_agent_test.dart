@@ -12,6 +12,7 @@ import 'package:hostdeck/ssh/connector.dart';
 import 'package:hostdeck/ssh/docker.dart';
 import 'package:hostdeck/ssh/health.dart';
 import 'package:hostdeck/ssh/pairing.dart';
+import 'package:hostdeck/ssh/sudo.dart';
 import 'package:hostdeck/store.dart';
 
 class AutoPrompter implements Prompter {
@@ -71,6 +72,13 @@ void main() {
     final health = Health.fromAgentJson((await run(lan.client, 'hostdeck:health')).out);
     expect(health.memory, isNotNull);
     expect(health.uptimeSec, greaterThan(0));
+
+    // sudo from Run on the computer (passwordless on CI runners).
+    if (Platform.environment['HOSTDECK_DOCKER'] == '1') {
+      final s = await run(lan.client, withSudo('sudo whoami', password: false));
+      expect(sudoProblem(s.err, s.code), isNull, reason: s.err);
+      expect(s.out.trim(), 'root');
+    }
 
     // Docker on the computer (CI starts a container named hostdeck-ci-box).
     if (Platform.environment['HOSTDECK_DOCKER'] == '1') {
