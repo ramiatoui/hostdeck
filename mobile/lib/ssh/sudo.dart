@@ -22,9 +22,10 @@ String withSudo(String command, {required bool password}) => [
         '  if ! __hd_err=\$(printf \'%s\\n\' "\$__hd_pw" | sudo -S -p \'\' -v 2>&1); then',
         '    unset __hd_pw; printf \'%s%s\\n\' \'$sudoMark\' "\$__hd_err" >&2; exit $sudoExitCode',
         '  fi',
-      ] else
+      ] else ...[
         "  command -v sudo >/dev/null 2>&1 || { echo '${sudoMark}sudo: not found' >&2; exit $sudoExitCode; }",
         "  echo '$sudoMark' >&2; exit $sudoExitCode",
+      ],
       'fi',
       if (password) 'unset __hd_pw',
       command,

@@ -313,7 +313,7 @@ void main() {
       r = await go('sudo whoami', 'nobody');
       expect(sudoProblem(r.err, r.code), SudoProblem.notAllowed);
       r = await go('sudo whoami; echo left:; cat', 's3cret pass');
-      expect(sudoProblem(r.err, r.code), isNull);
+      expect(sudoProblem(r.err, r.code), isNull, reason: r.err);
       expect(r.out, 'as root: whoami\nleft:\n', reason: 'the password is not left for the command to read');
       r = await go('sudo apt update; exit 4');
       expect(r.code, 4, reason: 'credentials are cached; the exit code is the command\'s');
